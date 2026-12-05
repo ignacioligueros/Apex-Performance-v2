@@ -95,34 +95,46 @@ export const AnalysisPanel = ({ metrics, loading, onRequestAnalysis }: AnalysisP
     (chartMode === 'altitude' && availability.altitude);
 
   return (
-    <div className="border border-rose-500/30 bg-[#171118]/90 rounded-3xl p-4 sm:p-5 shadow-[0_0_25px_rgba(244,63,94,0.1)] flex flex-col justify-between h-full overflow-y-auto lg:overflow-hidden custom-scrollbar backdrop-blur-md">
+    <div className="border border-rose-500/30 bg-[#171118]/90 rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-[0_0_25px_rgba(244,63,94,0.1)] flex flex-col gap-4 h-full overflow-y-auto lg:overflow-hidden custom-scrollbar backdrop-blur-md">
       <div className="shrink-0">
         {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-rose-900/40 mb-4">
-          <div className="flex items-center gap-2.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-rose-400 shadow-[0_0_8px_#fb7185]" />
-            <h2 className="text-lg font-bold tracking-tight text-white font-mono">
+        <div className="flex items-center justify-between pb-2.5 sm:pb-3 border-b border-rose-900/40 mb-3 sm:mb-4 gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-2.5 h-2.5 rounded-full bg-rose-400 shadow-[0_0_8px_#fb7185] shrink-0" />
+            <h2 className="text-base sm:text-lg font-bold tracking-tight text-white font-mono truncate">
               Performance Analysis
             </h2>
           </div>
-          <span className="text-[10px] uppercase font-mono text-rose-400/80 bg-rose-950/60 border border-rose-800/40 px-2 py-0.5 rounded">
+          <span className="text-[10px] uppercase font-mono text-rose-400/80 bg-rose-950/60 border border-rose-800/40 px-2 py-0.5 rounded shrink-0">
             AI Diagnostics
           </span>
         </div>
 
+        {/* Active session badge shown cleanly on mobile (since mobile header is compact) */}
+        <div className="md:hidden mb-3 bg-[#1f1520]/80 border border-rose-900/35 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+          <span className="text-xs font-sans font-semibold text-slate-100 truncate">
+            {metrics.title}
+          </span>
+          {metrics.date ? (
+            <span className="text-[10px] font-mono text-teal-300 shrink-0">
+              {metrics.date}
+            </span>
+          ) : null}
+        </div>
+
         {/* Adaptive Dual Telemetry Chart */}
         <div className="bg-[#120d13]/80 border border-rose-950/60 rounded-2xl p-3 mb-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono mb-2">
-            <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs font-mono mb-2">
+            <div className="flex items-center gap-3.5">
               {showPrimarySeries ? (
                 <div className="flex items-center gap-1.5 text-rose-400">
-                  <span className="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block" />
+                  <span className="w-2 h-2 rounded-full bg-rose-500 inline-block" />
                   <span>{primaryConfig.label}</span>
                 </div>
               ) : null}
               {availability.hr || !showPrimarySeries ? (
                 <div className="flex items-center gap-1.5 text-sky-400">
-                  <span className="w-2.5 h-2.5 rounded-full bg-sky-400 inline-block" />
+                  <span className="w-2 h-2 rounded-full bg-sky-400 inline-block" />
                   <span>Heart Rate (bpm)</span>
                 </div>
               ) : null}
@@ -141,7 +153,7 @@ export const AnalysisPanel = ({ metrics, loading, onRequestAnalysis }: AnalysisP
                     role="tab"
                     aria-selected={chartMode === mode.id}
                     onClick={() => setChartMode(mode.id)}
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-mono transition-colors ${
+                    className={`px-2 py-1 rounded-md text-[10px] font-mono transition-colors ${
                       chartMode === mode.id
                         ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
                         : 'text-slate-400 hover:text-slate-200 border border-transparent'
@@ -155,7 +167,7 @@ export const AnalysisPanel = ({ metrics, loading, onRequestAnalysis }: AnalysisP
           </div>
 
           {!metrics.telemetryData || metrics.telemetryData.length === 0 ? (
-            <div className="h-44 w-full flex items-center justify-center text-slate-500 font-mono text-xs text-center px-4">
+            <div className="h-40 sm:h-44 w-full flex items-center justify-center text-slate-500 font-mono text-xs text-center px-4">
               {metrics.avgPower === 0 && metrics.history.length === 0
                 ? 'Conecta y sincroniza Strava para cargar la telemetría y gráficos de tu entrenamiento.'
                 : 'Sin telemetría detallada segundo a segundo para esta sesión.'}
@@ -241,10 +253,10 @@ export const AnalysisPanel = ({ metrics, loading, onRequestAnalysis }: AnalysisP
         </div>
 
         {/* Key Metrics Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
           {footSport ? (
             <>
-              <div className="bg-[#1f1520] border border-rose-900/40 rounded-xl p-3 text-center">
+              <div className="bg-[#1f1520] border border-rose-900/40 rounded-xl p-2.5 sm:p-3 text-center">
                 <span className="text-[10px] font-mono text-slate-400 uppercase tracking-wider block">
                   Avg Pace
                 </span>
@@ -253,7 +265,7 @@ export const AnalysisPanel = ({ metrics, loading, onRequestAnalysis }: AnalysisP
                 </span>
               </div>
 
-              <div className="bg-[#1f1520] border border-rose-900/40 rounded-xl p-3 text-center">
+              <div className="bg-[#1f1520] border border-rose-900/40 rounded-xl p-2.5 sm:p-3 text-center">
                 <span className="text-[10px] font-mono text-slate-400 uppercase tracking-wider block">
                   Distance
                 </span>
@@ -262,7 +274,7 @@ export const AnalysisPanel = ({ metrics, loading, onRequestAnalysis }: AnalysisP
                 </span>
               </div>
 
-              <div className="bg-[#1f1520] border border-rose-900/40 rounded-xl p-3 text-center">
+              <div className="bg-[#1f1520] border border-rose-900/40 rounded-xl p-2.5 sm:p-3 text-center">
                 <span className="text-[10px] font-mono text-slate-400 uppercase tracking-wider block">
                   Elevation
                 </span>
@@ -273,7 +285,7 @@ export const AnalysisPanel = ({ metrics, loading, onRequestAnalysis }: AnalysisP
             </>
           ) : (
             <>
-              <div className="bg-[#1f1520] border border-rose-900/40 rounded-xl p-3 text-center">
+              <div className="bg-[#1f1520] border border-rose-900/40 rounded-xl p-2.5 sm:p-3 text-center">
                 <span className="text-[10px] font-mono text-slate-400 uppercase tracking-wider block">
                   Avg Power
                 </span>
@@ -282,7 +294,7 @@ export const AnalysisPanel = ({ metrics, loading, onRequestAnalysis }: AnalysisP
                 </span>
               </div>
 
-              <div className="bg-[#1f1520] border border-rose-900/40 rounded-xl p-3 text-center">
+              <div className="bg-[#1f1520] border border-rose-900/40 rounded-xl p-2.5 sm:p-3 text-center">
                 <span className="text-[10px] font-mono text-slate-400 uppercase tracking-wider block">
                   Norm Power
                 </span>
@@ -291,7 +303,7 @@ export const AnalysisPanel = ({ metrics, loading, onRequestAnalysis }: AnalysisP
                 </span>
               </div>
 
-              <div className="bg-[#1f1520] border border-rose-900/40 rounded-xl p-3 text-center">
+              <div className="bg-[#1f1520] border border-rose-900/40 rounded-xl p-2.5 sm:p-3 text-center">
                 <span className="text-[10px] font-mono text-slate-400 uppercase tracking-wider block">
                   IF Factor
                 </span>
@@ -302,7 +314,7 @@ export const AnalysisPanel = ({ metrics, loading, onRequestAnalysis }: AnalysisP
             </>
           )}
 
-          <div className="bg-[#1f1520] border border-rose-900/40 rounded-xl p-3 text-center">
+          <div className="bg-[#1f1520] border border-rose-900/40 rounded-xl p-2.5 sm:p-3 text-center">
             <span className="text-[10px] font-mono text-slate-400 uppercase tracking-wider block">
               {metrics.tssSource && metrics.tssSource !== 'TSS'
                 ? `Load (${metrics.tssSource})`
@@ -313,7 +325,7 @@ export const AnalysisPanel = ({ metrics, loading, onRequestAnalysis }: AnalysisP
             </span>
           </div>
 
-          <div className="bg-[#1f1520] border border-rose-900/40 rounded-xl p-3 text-center">
+          <div className="bg-[#1f1520] border border-rose-900/40 rounded-xl p-2.5 sm:p-3 text-center">
             <span className="text-[10px] font-mono text-slate-400 uppercase tracking-wider block">
               Avg HR
             </span>
@@ -322,7 +334,7 @@ export const AnalysisPanel = ({ metrics, loading, onRequestAnalysis }: AnalysisP
             </span>
           </div>
 
-          <div className="bg-[#1f1520] border border-rose-900/40 rounded-xl p-3 text-center">
+          <div className="bg-[#1f1520] border border-rose-900/40 rounded-xl p-2.5 sm:p-3 text-center">
             <span className="text-[10px] font-mono text-slate-400 uppercase tracking-wider block">
               Max HR
             </span>
@@ -333,9 +345,9 @@ export const AnalysisPanel = ({ metrics, loading, onRequestAnalysis }: AnalysisP
         </div>
       </div>
 
-      {/* Verdict / Evaluation Card */}
+      {/* Verdict / Evaluation Card — expands naturally on mobile, inner scroll on lg+ */}
       {metrics.verdict || loading ? (
-        <div className="bg-[#211521] border border-rose-900/50 rounded-2xl p-4 space-y-3 flex-1 min-h-[140px] overflow-y-auto max-h-[280px] lg:max-h-none custom-scrollbar relative">
+        <div className="bg-[#211521] border border-rose-900/50 rounded-2xl p-4 space-y-3 lg:flex-1 lg:min-h-0 lg:overflow-y-auto custom-scrollbar relative">
           <div className="flex items-center gap-2 text-rose-400 font-mono text-xs font-bold uppercase tracking-wider">
             <ShieldCheck className="w-4 h-4 text-rose-400" />
             <span>Veredicto Apex</span>
@@ -345,7 +357,7 @@ export const AnalysisPanel = ({ metrics, loading, onRequestAnalysis }: AnalysisP
               <button
                 type="button"
                 onClick={onRequestAnalysis}
-                className="ml-auto text-rose-500/60 hover:text-rose-400 transition-colors"
+                className="ml-auto text-rose-500/60 hover:text-rose-400 transition-colors p-1"
                 title="Regenerar análisis"
                 aria-label="Regenerar análisis de Apex"
               >
@@ -353,7 +365,7 @@ export const AnalysisPanel = ({ metrics, loading, onRequestAnalysis }: AnalysisP
               </button>
             )}
           </div>
-          <div className="text-xs sm:text-sm text-slate-300 leading-relaxed font-sans markdown-body">
+          <div className="text-[14px] sm:text-sm text-slate-200 leading-relaxed font-sans markdown-body">
             {metrics.verdict ? (
               <Markdown>{metrics.verdict}</Markdown>
             ) : (
@@ -368,7 +380,7 @@ export const AnalysisPanel = ({ metrics, loading, onRequestAnalysis }: AnalysisP
           type="button"
           onClick={onRequestAnalysis}
           disabled={loading}
-          className="w-full bg-[#211521] hover:bg-rose-950/60 border border-rose-900/50 hover:border-rose-500/50 rounded-2xl p-4 flex flex-col items-center justify-center gap-2 transition-all group disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
+          className="w-full mt-auto bg-[#211521] hover:bg-rose-950/60 border border-rose-900/50 hover:border-rose-500/50 rounded-2xl p-4 flex flex-col items-center justify-center gap-1.5 transition-all group disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
         >
           <div className="flex items-center gap-2 text-rose-400 font-mono text-xs font-bold uppercase tracking-wider group-hover:text-rose-300">
             <ShieldCheck className="w-4 h-4" />

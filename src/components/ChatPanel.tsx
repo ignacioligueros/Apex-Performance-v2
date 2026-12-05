@@ -9,6 +9,7 @@ import {
   Calendar,
   Lock,
   Brain,
+  Trash2,
 } from 'lucide-react';
 import Markdown from 'react-markdown';
 import { AthleteMemory, ChatMessage } from '../types';
@@ -18,6 +19,7 @@ interface ChatPanelProps {
   athleteMemory: AthleteMemory | null;
   onSendMessage: (message: string, isAnalysisRequest?: boolean) => void;
   onOpenMemory: () => void;
+  onClearChat: () => void;
   loading: boolean;
   selectedModel: string;
   setSelectedModel: (model: string) => void;
@@ -26,9 +28,9 @@ interface ChatPanelProps {
 }
 
 const MODEL_OPTIONS = [
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Rápido)' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Profundo)' },
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite' },
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', shortLabel: '2.5 Flash' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', shortLabel: '2.5 Pro' },
+  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Lite', shortLabel: '2.5 Lite' },
 ];
 
 const formatTodayLabel = () =>
@@ -81,6 +83,7 @@ export const ChatPanel = ({
   athleteMemory,
   onSendMessage,
   onOpenMemory,
+  onClearChat,
   loading,
   selectedModel,
   setSelectedModel,
@@ -91,6 +94,7 @@ export const ChatPanel = ({
   const [showAllHistory, setShowAllHistory] = useState(false);
   const [todayLabel, setTodayLabel] = useState(formatTodayLabel);
   const endOfMessagesRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     const interval = window.setInterval(() => {
@@ -98,6 +102,14 @@ export const ChatPanel = ({
     }, 60000);
     return () => window.clearInterval(interval);
   }, []);
+
+  // Auto-resize textarea up to 120px without forcing native scrollbars on short drafts
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+  }, [message]);
 
   const handleSubmit = (e?: React.FormEvent) => {
     if (e && e.preventDefault) e.preventDefault();
@@ -121,25 +133,26 @@ export const ChatPanel = ({
   }, [isLoggedIn, chatHistory.length, athleteMemory]);
 
   return (
-    <div className="border border-slate-700/60 bg-[#12151f]/90 rounded-3xl p-5 shadow-2xl flex flex-col h-full backdrop-blur-md justify-between">
-      {/* Header */}
-      <div className="pb-3 border-b border-slate-800/80 mb-4 shrink-0 flex items-center justify-between gap-2">
+    <div className="border border-slate-700/60 bg-[#12151f]/90 rounded-2xl sm:rounded-3xl p-3 sm:p-5 shadow-2xl flex flex-col h-full overflow-hidden backdrop-blur-md">
+      {/* Compact single-row header on mobile, rich header on sm+ */}
+      <div className="pb-2.5 sm:pb-3 border-b border-slate-800/80 mb-2.5 sm:mb-4 shrink-0 flex items-center justify-between gap-2">
         <div className="min-w-0">
-          <div className="flex items-center gap-2.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-teal-400 shadow-[0_0_8px_#2dd4bf]" />
-            <h2 className="text-lg font-bold tracking-tight text-white font-mono">
+          <div className="flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-full bg-teal-400 shadow-[0_0_8px_#2dd4bf] shrink-0" />
+            <h2 className="text-sm sm:text-lg font-bold tracking-tight text-white font-mono whitespace-nowrap">
               Consult Apex
             </h2>
           </div>
-          <div className="text-xs text-slate-400 font-sans mt-0.5 flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <div className="hidden sm:flex text-xs text-slate-400 font-sans mt-0.5 flex-wrap items-center gap-2">
             <span>Chat con tu Performance AI</span>
-            <span className="text-slate-600 hidden sm:inline">•</span>
+            <span className="text-slate-600">•</span>
             <span className="inline-flex items-center gap-1 text-[11px] text-teal-300 font-mono bg-teal-950/40 border border-teal-800/40 px-2 py-0.5 rounded-md">
               <Calendar className="w-3 h-3 text-teal-400" />
               <span className="capitalize">{todayLabel}</span>
             </span>
           </div>
         </div>
+
         <div className="shrink-0 flex items-center gap-1.5">
           <button
             type="button"
@@ -150,16 +163,16 @@ export const ChatPanel = ({
                 : 'Sintetizar memoria viva desde tu historial de Firebase'
             }
             aria-label="Abrir memoria histórica de Apex"
-            className={`relative p-1.5 rounded-xl border transition-colors ${
+            className={`relative w-9 h-9 sm:w-8 sm:h-8 rounded-xl border flex items-center justify-center transition-colors ${
               athleteMemory?.summary
                 ? 'bg-sky-500/15 text-sky-300 border-sky-500/40 hover:bg-sky-500/25'
                 : 'bg-[#090d14] text-slate-400 hover:text-sky-300 border-slate-700/80 hover:border-sky-500/40'
             }`}
           >
-            <Brain className="w-3.5 h-3.5" />
+            <Brain className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             {memoryNeedsSync ? (
               <span
-                className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-400 animate-pulse"
+                className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-400 animate-pulse"
                 title="Hay conversaciones nuevas para sincronizar en tu memoria"
               />
             ) : null}
@@ -169,7 +182,7 @@ export const ChatPanel = ({
             aria-label="Selector de modelo de inteligencia artificial"
             value={selectedModel || 'gemini-2.5-flash'}
             onChange={(e) => setSelectedModel(e.target.value)}
-            className="bg-[#090d14] border border-slate-700/80 text-teal-300 text-[10px] sm:text-xs rounded-xl px-2.5 py-1.5 outline-none focus:border-teal-500 transition-colors font-mono"
+            className="bg-[#090d14] border border-slate-700/80 text-teal-300 text-xs rounded-xl px-2.5 py-2 sm:py-1.5 max-w-[144px] sm:max-w-none leading-tight outline-none focus:border-teal-500 transition-colors font-mono"
             disabled={loading}
           >
             {MODEL_OPTIONS.map((opt) => (
@@ -178,13 +191,23 @@ export const ChatPanel = ({
               </option>
             ))}
           </select>
+
+          <button
+            type="button"
+            onClick={onClearChat}
+            aria-label="Limpiar chat de Apex"
+            title="Limpiar chat de Apex"
+            className="md:hidden w-9 h-9 rounded-xl bg-slate-800/70 text-slate-400 hover:text-rose-300 border border-slate-700/60 flex items-center justify-center transition-colors"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
 
-      {/* Chat Messages grouped by Date */}
-      <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4 font-sans text-xs sm:text-sm custom-scrollbar">
+      {/* Chat Messages grouped by Date — maximized height & readable mobile typography */}
+      <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 sm:pr-1 space-y-3.5 font-sans custom-scrollbar">
         {chatHistory.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-slate-500 text-center space-y-3 py-6">
+          <div className="h-full flex flex-col items-center justify-center text-slate-500 text-center space-y-3 py-6 px-4">
             <div className="w-12 h-12 bg-slate-800/60 border border-slate-700 rounded-2xl flex items-center justify-center text-teal-400">
               <Sparkles className="w-6 h-6" />
             </div>
@@ -192,7 +215,7 @@ export const ChatPanel = ({
               <p className="font-mono text-xs text-slate-300 font-semibold uppercase tracking-wider">
                 Performance OS Terminal
               </p>
-              <p className="text-xs text-slate-500 mt-1 max-w-xs">
+              <p className="text-sm sm:text-xs text-slate-400 mt-1.5 max-w-xs leading-relaxed">
                 Pregúntale a Apex sobre tu recuperación, zonas de potencia, cargas de boulder o
                 ajustes semanales.
               </p>
@@ -200,7 +223,7 @@ export const ChatPanel = ({
                 <button
                   type="button"
                   onClick={onLogin}
-                  className="mt-4 inline-flex items-center gap-2 bg-teal-500/15 hover:bg-teal-500/25 text-teal-300 border border-teal-500/35 px-3.5 py-2 rounded-xl text-xs font-mono font-semibold transition-colors"
+                  className="mt-4 inline-flex items-center gap-2 bg-teal-500/15 hover:bg-teal-500/25 text-teal-300 border border-teal-500/35 px-4 py-2.5 rounded-xl text-xs font-mono font-semibold transition-colors"
                 >
                   <Lock className="w-3.5 h-3.5" />
                   <span>Inicia sesión para cargar tu historial</span>
@@ -215,7 +238,7 @@ export const ChatPanel = ({
                 <button
                   type="button"
                   onClick={() => setShowAllHistory(true)}
-                  className="flex items-center gap-2 px-3 py-1.5 bg-[#1a2133] hover:bg-[#232c42] text-slate-300 border border-slate-700/50 rounded-full text-xs transition-colors"
+                  className="flex items-center gap-2 px-3.5 py-2 bg-[#1a2133] hover:bg-[#232c42] text-slate-300 border border-slate-700/50 rounded-full text-xs transition-colors"
                 >
                   <ChevronUp className="w-3.5 h-3.5" />
                   Cargar {hiddenCount} mensajes anteriores
@@ -235,7 +258,7 @@ export const ChatPanel = ({
                   {showDateDivider ? (
                     <div className="flex items-center gap-2.5 my-1">
                       <div className="h-px flex-1 bg-slate-800/80" />
-                      <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 bg-[#0d111a] border border-slate-800/80 px-2.5 py-0.5 rounded-full">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 bg-[#0d111a] border border-slate-800/80 px-2.5 py-0.5 rounded-full">
                         {currentGroup.label}
                       </span>
                       <div className="h-px flex-1 bg-slate-800/80" />
@@ -246,13 +269,13 @@ export const ChatPanel = ({
                     className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
                   >
                     <div
-                      className={`max-w-[92%] rounded-2xl p-4 shadow-md ${
+                      className={`max-w-[94%] sm:max-w-[92%] rounded-2xl px-3.5 py-3 sm:p-4 shadow-md ${
                         msg.role === 'user'
                           ? 'bg-[#1c2331] border border-slate-700/80 text-slate-100 rounded-tr-xs'
-                          : 'bg-[#141d2a] border border-teal-900/40 text-slate-200 rounded-tl-xs'
+                          : 'bg-[#141d2a] border border-teal-900/40 text-slate-100 rounded-tl-xs'
                       }`}
                     >
-                      <div className="flex items-center gap-2 mb-2">
+                      <div className="flex items-center gap-2 mb-1.5">
                         {msg.role === 'user' ? (
                           <User className="w-3.5 h-3.5 text-slate-400" />
                         ) : (
@@ -271,7 +294,7 @@ export const ChatPanel = ({
                           </span>
                         ) : null}
                       </div>
-                      <div className="markdown-body text-xs sm:text-sm leading-relaxed text-slate-200">
+                      <div className="markdown-body text-[15px] sm:text-sm leading-relaxed text-slate-100 sm:text-slate-200">
                         <Markdown>{msg.parts?.[0]?.text || ''}</Markdown>
                       </div>
                     </div>
@@ -284,7 +307,7 @@ export const ChatPanel = ({
 
         {loading && (
           <div className="flex justify-start">
-            <div className="bg-[#141d2a] border border-teal-900/40 rounded-2xl p-4 flex items-center gap-3 shadow-md rounded-tl-xs text-xs font-mono text-teal-300">
+            <div className="bg-[#141d2a] border border-teal-900/40 rounded-2xl px-4 py-3 flex items-center gap-3 shadow-md rounded-tl-xs text-xs font-mono text-teal-300">
               <Loader2 className="w-4 h-4 animate-spin text-teal-400" />
               <span>Apex procesando datos de telemetría...</span>
             </div>
@@ -293,10 +316,11 @@ export const ChatPanel = ({
         <div ref={endOfMessagesRef} />
       </div>
 
-      {/* Input Box */}
-      <div className="pt-4 mt-3 border-t border-slate-800/80 shrink-0">
+      {/* Input Box — 16px (text-base) on mobile prevents iOS Safari auto-zoom on focus */}
+      <div className="pt-2.5 sm:pt-4 mt-2 sm:mt-3 border-t border-slate-800/80 shrink-0">
         <div className="flex gap-2 items-end">
           <textarea
+            ref={textareaRef}
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             onKeyDown={(e) => {
@@ -307,11 +331,11 @@ export const ChatPanel = ({
             }}
             placeholder={
               isLoggedIn
-                ? 'Pregúntale a Apex (ej: ¿qué me toca mañana?)...'
-                : 'Inicia sesión arriba para chatear con Apex...'
+                ? 'Pregúntale a Apex...'
+                : 'Inicia sesión arriba para chatear...'
             }
             rows={1}
-            className="flex-1 bg-[#090d14] text-slate-100 placeholder-slate-500 px-4 py-3 rounded-xl border border-slate-800 focus:outline-none focus:border-teal-500 text-xs sm:text-sm transition-all resize-none min-h-[44px] max-h-[150px] custom-scrollbar"
+            className="flex-1 bg-[#090d14] text-slate-100 placeholder-slate-500 px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-xl border border-slate-800 focus:outline-none focus:border-teal-500 text-base sm:text-sm leading-snug transition-colors resize-none min-h-[44px] max-h-[120px] custom-scrollbar"
             disabled={loading}
           />
           <button
@@ -319,7 +343,7 @@ export const ChatPanel = ({
             onClick={() => handleSubmit()}
             disabled={loading || !message.trim()}
             aria-label="Enviar mensaje a Apex"
-            className="bg-teal-500/20 hover:bg-teal-500/30 text-teal-300 border border-teal-500/40 px-4 py-3 rounded-xl disabled:opacity-40 transition-colors shadow-lg active:scale-95 shrink-0 h-[44px] flex items-center justify-center"
+            className="bg-teal-500/20 hover:bg-teal-500/30 text-teal-300 border border-teal-500/40 min-w-[44px] px-3.5 sm:px-4 rounded-xl disabled:opacity-40 transition-colors shadow-lg active:scale-95 shrink-0 h-[44px] flex items-center justify-center"
           >
             <Send className="w-4 h-4" />
           </button>

@@ -770,8 +770,8 @@ export default function App() {
         onLogin={handleLogin}
       />
 
-      {/* Main Workspace: Tabbed single-view on <lg, 12-col fixed viewport grid on lg+ */}
-      <main className="flex-1 min-h-0 overflow-hidden p-3 sm:p-5 lg:p-6 pb-20 lg:pb-6">
+      {/* Main Workspace: Edge-clean tabbed single-view on <lg, 12-col fixed viewport grid on lg+ */}
+      <main className="flex-1 min-h-0 overflow-hidden px-2.5 py-2 sm:p-5 lg:p-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 h-full max-w-[1700px] mx-auto">
           {/* Column 1: Athlete Hub (Left) */}
           <div
@@ -823,6 +823,7 @@ export default function App() {
               athleteMemory={athleteMemory}
               onSendMessage={sendMessageToApex}
               onOpenMemory={() => openSettings('memory')}
+              onClearChat={() => setConfirmClearOpen(true)}
               loading={loading}
               selectedModel={aiModel}
               setSelectedModel={setAiModel}
@@ -833,17 +834,17 @@ export default function App() {
         </div>
       </main>
 
-      {/* Mobile Bottom Tab Bar (< lg) */}
+      {/* Mobile Bottom Tab Bar (< lg) — in-flow shrink-0 with iOS safe-area so content NEVER overlaps */}
       <nav
         aria-label="Navegación principal móvil"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#0a0d14]/95 border-t border-slate-800/80 backdrop-blur-md px-3 py-2"
+        className="lg:hidden shrink-0 z-30 bg-[#0a0d14]/95 border-t border-slate-800/80 backdrop-blur-md px-3 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
       >
         <div className="grid grid-cols-3 gap-2 max-w-md mx-auto">
           <button
             type="button"
             onClick={() => setActiveMobileTab('hub')}
             aria-current={activeMobileTab === 'hub' ? 'page' : undefined}
-            className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl font-mono text-[10px] font-bold uppercase tracking-wider transition-all ${
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 py-1 rounded-xl font-mono text-[10px] font-bold uppercase tracking-wider transition-all ${
               activeMobileTab === 'hub'
                 ? 'bg-teal-500/15 text-teal-300 border border-teal-500/35 shadow-[0_0_12px_rgba(20,184,166,0.15)]'
                 : 'text-slate-400 hover:text-slate-200 border border-transparent'
@@ -857,7 +858,7 @@ export default function App() {
             type="button"
             onClick={() => setActiveMobileTab('analysis')}
             aria-current={activeMobileTab === 'analysis' ? 'page' : undefined}
-            className={`flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl font-mono text-[10px] font-bold uppercase tracking-wider transition-all ${
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 py-1 rounded-xl font-mono text-[10px] font-bold uppercase tracking-wider transition-all ${
               activeMobileTab === 'analysis'
                 ? 'bg-rose-500/15 text-rose-300 border border-rose-500/35 shadow-[0_0_12px_rgba(244,63,94,0.15)]'
                 : 'text-slate-400 hover:text-slate-200 border border-transparent'
@@ -871,7 +872,7 @@ export default function App() {
             type="button"
             onClick={() => setActiveMobileTab('chat')}
             aria-current={activeMobileTab === 'chat' ? 'page' : undefined}
-            className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-xl font-mono text-[10px] font-bold uppercase tracking-wider transition-all ${
+            className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 py-1 rounded-xl font-mono text-[10px] font-bold uppercase tracking-wider transition-all ${
               activeMobileTab === 'chat'
                 ? 'bg-teal-500/15 text-teal-300 border border-teal-500/35 shadow-[0_0_12px_rgba(20,184,166,0.15)]'
                 : 'text-slate-400 hover:text-slate-200 border border-transparent'
@@ -880,7 +881,7 @@ export default function App() {
             <MessageSquare className="w-4 h-4" />
             <span>Chat</span>
             {loading ? (
-              <span className="absolute top-1.5 right-5 w-2 h-2 rounded-full bg-teal-400 animate-pulse" />
+              <span className="absolute top-1.5 right-6 w-2 h-2 rounded-full bg-teal-400 animate-pulse" />
             ) : null}
           </button>
         </div>

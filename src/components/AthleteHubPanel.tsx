@@ -25,7 +25,6 @@ export const AthleteHubPanel = ({
   );
   const debounceTimerRef = useRef<number | null>(null);
 
-  // Sync local input when Firestore updates externally
   useEffect(() => {
     setLocalTindeq(metrics.strength.tindeqMax > 0 ? String(metrics.strength.tindeqMax) : '');
   }, [metrics.strength.tindeqMax]);
@@ -60,17 +59,40 @@ export const AthleteHubPanel = ({
     commitTindeq(localTindeq);
   };
 
-  const { days: past7Days, totalLoad } = useMemo(
-    () => buildPast7DaysLoad(metrics.history),
-    [metrics.history]
-  );
+  // Show exact Past 7 Calendar Days when active; if 0 load in past 7d but Strava history exists, display last 7 sessions chronologically
+  const chartModel = useMemo(() => {
+    const { days, totalLoad } = buildPast7DaysLoad(metrics.history);
+    if (totalLoad > 0 || metrics.history.length === 0) {
+      return {
+        bars: days,
+        badge: metrics.history.length > 0 ? `${totalLoad} · 7d` : 'Past 7 Days',
+      };
+    }
+
+    const recentChronological = metrics.history
+      .slice(0, 7)
+      .reverse()
+      .map((s, idx) => ({
+        dayKey: s.id || `s-${idx}`,
+        label: s.date,
+        dateLabel: s.date,
+        tss: s.tss || 0,
+        sessionsCount: 1,
+        titles: [s.title],
+      }));
+    const sum = recentChronological.reduce((acc, b) => acc + b.tss, 0);
+    return {
+      bars: recentChronological,
+      badge: `${sum} · Últ. ${recentChronological.length}`,
+    };
+  }, [metrics.history]);
 
   const getTssColor = (tss: number) => {
-    if (tss <= 0) return '#1e293b'; // rest day
-    if (tss >= 80) return '#f43f5e'; // rose
-    if (tss >= 50) return '#f59e0b'; // amber
-    if (tss >= 30) return '#14b8a6'; // teal
-    return '#3b82f6'; // blue
+    if (tss <= 0) return '#1e293b';
+    if (tss >= 80) return '#f43f5e';
+    if (tss >= 50) return '#f59e0b';
+    if (tss >= 30) return '#14b8a6';
+    return '#3b82f6';
   };
 
   const numericTindeq = Number(localTindeq) || 0;
@@ -80,33 +102,33 @@ export const AthleteHubPanel = ({
     numericTindeq > 0 ? Math.round((numericTindeq / effectiveWeight) * 100) : null;
 
   return (
-    <div className="border border-teal-500/30 bg-[#0e141d]/90 rounded-3xl p-5 shadow-[0_0_25px_rgba(20,184,166,0.1)] flex flex-col justify-between h-full backdrop-blur-md">
-      {/* 1. TRAINING LOAD HISTORY */}
-      <div className="flex flex-col min-h-0 flex-1">
-        <div className="flex items-center justify-between pb-3 border-b border-teal-900/40 mb-4 shrink-0">
-          <div className="flex items-center gap-2.5">
+    <div className="border border-teal-500/30 bg-[#0e141d]/90 rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-[0_0_25px_rgba(20,184,166,0.1)] flex flex-col gap-4 lg:gap-0 h-full overflow-y-auto lg:overflow-hidden custom-scrollbar backdrop-blur-md">
+      {/* 1. TRAINING LOAD HEADER + CHART */}
+      <div className="shrink-0">
+        <div className="flex items-center justify-between pb-2.5 sm:pb-3 border-b border-teal-900/40 mb-3 sm:mb-4">
+          <div className="flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-teal-400 shadow-[0_0_8px_#2dd4bf]" />
-            <h2 className="text-lg font-bold tracking-tight text-white font-mono">
+            <h2 className="text-base sm:text-lg font-bold tracking-tight text-white font-mono">
               Load & Recovery
             </h2>
           </div>
           <span
-            className="text-[10px] uppercase font-mono text-teal-400/90 bg-teal-950/60 border border-teal-800/40 px-2 py-0.5 rounded"
-            title="Carga acumulada en los últimos 7 días calendario"
+            className="text-[10px] uppercase font-mono text-teal-400/90 bg-teal-950/60 border border-teal-800/40 px-2 py-0.5 rounded whitespace-nowrap"
+            title="Carga acumulada de entrenamiento"
           >
-            {metrics.history.length > 0 ? `${totalLoad} · 7d` : 'Past 7 Days'}
+            {chartModel.badge}
           </span>
         </div>
 
-        {/* Chronological Past 7 Days Bar Chart (left -> right) */}
-        <div className="h-24 w-full relative mb-3 shrink-0">
+        {/* Chronological Load Bar Chart (left -> right) */}
+        <div className="h-24 sm:h-28 w-full relative lg:mb-3">
           {metrics.history.length === 0 ? (
             <div className="h-full w-full rounded-2xl bg-[#151e2b]/50 border border-teal-900/30 flex items-center justify-center text-[11px] font-mono text-slate-500 text-center px-4">
               Sin entrenamientos cargados. Sincroniza Strava para ver tu carga TSS.
             </div>
           ) : (
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={past7Days} margin={{ top: 4, right: 2, left: 2, bottom: 0 }}>
+              <BarChart data={chartModel.bars} margin={{ top: 4, right: 2, left: 2, bottom: 0 }}>
                 <XAxis
                   dataKey="label"
                   axisLine={false}
@@ -129,12 +151,14 @@ export const AthleteHubPanel = ({
                   }}
                   labelFormatter={(label, payload) => {
                     const dateLabel = payload?.[0]?.payload?.dateLabel;
-                    return dateLabel ? `${label} (${dateLabel})` : String(label);
+                    return dateLabel && dateLabel !== label
+                      ? `${label} (${dateLabel})`
+                      : String(label);
                   }}
                   cursor={{ fill: '#1e293b', opacity: 0.35 }}
                 />
                 <Bar dataKey="tss" radius={[4, 4, 0, 0]} minPointSize={3}>
-                  {past7Days.map((entry) => (
+                  {chartModel.bars.map((entry) => (
                     <Cell key={entry.dayKey} fill={getTssColor(entry.tss)} />
                   ))}
                 </Bar>
@@ -142,9 +166,21 @@ export const AthleteHubPanel = ({
             </ResponsiveContainer>
           )}
         </div>
+      </div>
 
-        {/* List of recent sessions */}
-        <div className="space-y-1.5 flex-1 min-h-[140px] max-h-[260px] lg:max-h-none overflow-y-auto pr-1 custom-scrollbar">
+      {/* 2. RECENT SESSIONS — order-3 on mobile (below Strength), order-2 inner scroll on lg+ */}
+      <div className="order-3 lg:order-2 flex flex-col lg:flex-1 lg:min-h-0">
+        <div className="flex items-center justify-between mb-2 lg:hidden">
+          <span className="text-[11px] font-mono text-slate-400 uppercase tracking-wider">
+            Sesiones Recientes
+          </span>
+          {metrics.history.length > 0 ? (
+            <span className="text-[10px] font-mono text-slate-500">
+              {metrics.history.length} actividades
+            </span>
+          ) : null}
+        </div>
+        <div className="space-y-1.5 lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1 custom-scrollbar">
           {metrics.history.length === 0 ? (
             <div className="p-3 text-center text-xs text-slate-500 font-mono bg-[#151e2b]/40 rounded-xl border border-teal-900/20">
               No hay historial de actividades
@@ -159,7 +195,7 @@ export const AthleteHubPanel = ({
                   key={item.id || idx}
                   type="button"
                   onClick={() => onSelectSession(item)}
-                  className={`w-full rounded-xl px-3 py-2 flex items-center justify-between transition-colors text-left border ${
+                  className={`w-full min-h-[48px] rounded-xl px-3 py-2 flex items-center justify-between transition-colors text-left border ${
                     isSelected
                       ? 'bg-teal-950/35 border-teal-400/60 shadow-[0_0_12px_rgba(20,184,166,0.12)]'
                       : 'bg-[#151e2b]/80 border-teal-900/30 hover:border-teal-500/40'
@@ -167,14 +203,14 @@ export const AthleteHubPanel = ({
                 >
                   <div className="flex flex-col min-w-0 mr-2">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[9px] font-mono text-slate-500">{item.date}</span>
+                      <span className="text-[10px] font-mono text-slate-400">{item.date}</span>
                       {item.type ? (
-                        <span className="text-[9px] font-mono text-teal-400/70 uppercase">
+                        <span className="text-[10px] font-mono text-teal-400/80 uppercase">
                           · {item.type}
                         </span>
                       ) : null}
                     </div>
-                    <span className="font-sans font-medium text-slate-200 text-xs truncate leading-tight mt-0.5">
+                    <span className="font-sans font-medium text-slate-100 text-xs truncate leading-snug mt-0.5">
                       {item.title.replace(/^Sesión\s+/, '')}
                     </span>
                   </div>
@@ -198,8 +234,8 @@ export const AthleteHubPanel = ({
         </div>
       </div>
 
-      {/* 2. STRENGTH & CLIMBING HUB */}
-      <div className="mt-4 pt-4 border-t border-teal-900/30 shrink-0">
+      {/* 3. STRENGTH & CLIMBING HUB — order-2 on mobile (immediately visible), order-3 anchored at bottom on lg+ */}
+      <div className="order-2 lg:order-3 pt-3 lg:mt-4 lg:pt-4 border-t border-teal-900/30 shrink-0">
         <div className="flex items-center gap-2 mb-3">
           <Mountain className="w-4 h-4 text-rose-400" />
           <span className="text-[11px] font-mono text-slate-400 uppercase tracking-wider">
@@ -228,11 +264,12 @@ export const AthleteHubPanel = ({
                 min={0}
                 max={200}
                 step="0.5"
+                inputMode="decimal"
                 aria-label="Tindeq Max en kilogramos"
                 value={localTindeq}
                 onChange={(e) => handleTindeqChange(e.target.value)}
                 onBlur={handleTindeqBlur}
-                className="w-16 bg-transparent border-b border-rose-900/0 group-hover:border-rose-900/50 text-xl font-bold text-rose-400 font-mono text-center focus:outline-none focus:border-rose-500 transition-colors"
+                className="w-16 bg-transparent border-b border-rose-900/30 group-hover:border-rose-900/60 text-xl font-bold text-rose-400 font-mono text-center focus:outline-none focus:border-rose-500 transition-colors"
                 placeholder="0"
               />
               <span className="text-[10px] text-rose-400/70 mb-0.5">kg</span>
@@ -242,8 +279,8 @@ export const AthleteHubPanel = ({
             </span>
             {target85Kg ? (
               <span
-                className="text-[9px] text-rose-300/80 font-mono mt-0.5"
-                title="Carga de trabajo al 85% y porcentaje respecto a tu peso corporal (79.6 kg)"
+                className="text-[9px] text-rose-300/85 font-mono mt-0.5 text-center"
+                title="Carga de trabajo al 85% y porcentaje respecto a tu peso corporal"
               >
                 85%: {target85Kg}kg · {bwRatioPct}% BW
               </span>
@@ -266,7 +303,7 @@ export const AthleteHubPanel = ({
               )}
             </div>
             <span
-              className={`text-[10px] font-bold mt-1.5 ${
+              className={`text-[11px] font-bold mt-1.5 ${
                 metrics.strength.readiness === 'Optimal'
                   ? 'text-teal-400'
                   : metrics.strength.readiness === 'Recovering'
