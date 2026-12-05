@@ -1,22 +1,253 @@
 rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Single-user private sports performance application exclusively
+// authorized for: ignacio.ligueros@gmail.com (verified Google Auth).
+//
+// Collection: users
+// Document ID: {userId} (must match request.auth.uid of exclusive user)
+// Operations: read, create, update (delete denied)
+// Fields (updated independently via setDoc(..., { merge: true })):
+//   - chatHistory: list (optional, max 5000 items) - Gemini chat history messages
+//   - strength: map (optional, non-empty, only allowed keys below)
+//       - tindeqMax: number (optional, 0 <= val <= 200) - Max pull in kg
+//       - edgeSize: number (optional, 0 < val <= 100) - Crimp edge size in mm
+//       - readiness: string (optional, enum: 'Optimal' | 'Recovering' | 'Fatigued')
+//   - profile: map (optional, non-empty, only allowed keys below)
+//       - ftp: number (optional, 50 <= val <= 600) - Functional Threshold Power (W)
+//       - weightKg: number (optional, 30 <= val <= 200) - Body weight (kg)
+//       - maxHr: number (optional, 100 <= val <= 240) - Max heart rate (bpm)
+//       - restingHr: number (optional, 25 <= val <= 120) - Resting heart rate (bpm)
+//   - weeklySchedule: map (optional, non-empty, only allowed keys below)
+//       - lunes: string (optional, 0..300 chars)
+//       - martes: string (optional, 0..300 chars)
+//       - miercoles: string (optional, 0..300 chars)
+//       - jueves: string (optional, 0..300 chars)
+//       - viernes: string (optional, 0..300 chars)
+//       - sabado: string (optional, 0..300 chars)
+//       - domingo: string (optional, 0..300 chars)
+//       - notes: string (optional, 0..1000 chars)
+//   - athleteMemory: map (optional, non-empty, only allowed keys below)
+//       - summary: string (optional, 0..6000 chars) - Rolling coach memory summary
+//       - updatedAt: timestamp | number (0 < val <= 9999999999999) | string (1..64 chars) (optional)
+//       - messagesCovered: number (optional, 0 <= val <= 100000)
+//
+// Subcollection: users/{userId}/private
+// Document ID: strava (only 'strava' is permitted; all other doc IDs denied)
+// Operations: read, create, update, delete (exclusive owner only)
+// Fields:
+//   - accessToken: string (required, 1..512 chars) - Strava OAuth access token
+//   - refreshToken: string (required, 1..512 chars) - Strava OAuth refresh token
+//   - expiresAt: number (required, Unix epoch seconds, 0 < val <= 10000000000)
+//   - updatedAt: timestamp | number (0 < val <= 9999999999999) | string (1..64 chars) (optional)
+//
+// All other collections, subcollections, and documents are denied by default.
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /{document=**} {
-      allow read, write: if false;
-    }
-    
-    function isSignedIn() {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is authenticated
+    function isAuthenticated() {
       return request.auth != null;
     }
-    
+
+    // Enforce single-user authorization via verified Firebase Auth token claims
+    function isExclusiveUser() {
+      return isAuthenticated() &&
+             ('email' in request.auth.token) &&
+             request.auth.token.email == 'ignacio.ligueros@gmail.com' &&
+             ('email_verified' in request.auth.token) &&
+             request.auth.token.email_verified == true;
+    }
+
+    // Check if the caller is the exclusive owner matching the document path userId
     function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
+      return isExclusiveUser() && request.auth.uid == userId;
+    }
+
+    // Verify uid field is not tampered with on create (if present)
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == request.auth.uid;
+    }
+
+    // Verify uid field is not modified on update (if present)
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate required fields exist in the resulting document
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the resulting document contains only allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate string length bounds on a value
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Validate that a value is a list within size limits
+    function isValidList(val, maxSize) {
+      return val is list && val.size() <= maxSize;
+    }
+
+    // Validate that a map contains only allowed keys
+    function isValidMap(mapData, allowedKeys) {
+      return mapData is map && mapData.keys().hasOnly(allowedKeys);
+    }
+
+    // Validate an optional string key inside a map
+    function isValidOptionalMapString(mapData, key, minLen, maxLen) {
+      return !(key in mapData) || isValidString(mapData[key], minLen, maxLen);
+    }
+
+    // Validate an optional numeric key inside a map within inclusive [minVal, maxVal]
+    function isValidOptionalMapNumber(mapData, key, minVal, maxVal) {
+      return !(key in mapData) ||
+             (mapData[key] is number &&
+              mapData[key] >= minVal &&
+              mapData[key] <= maxVal);
+    }
+
+    // Validate an optional updatedAt field (timestamp, epoch number, or ISO string)
+    function isValidOptionalUpdatedAt(data) {
+      return !('updatedAt' in data) ||
+             (data.updatedAt is timestamp) ||
+             (data.updatedAt is number &&
+              data.updatedAt > 0 &&
+              data.updatedAt <= 9999999999999) ||
+             isValidString(data.updatedAt, 1, 64);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidChatHistory(data) {
+      return !('chatHistory' in data) || isValidList(data.chatHistory, 5000);
+    }
+
+    function isValidStrengthMap(strength) {
+      return isValidMap(strength, ['tindeqMax', 'edgeSize', 'readiness']) &&
+             strength.keys().size() > 0 &&
+             isValidOptionalMapNumber(strength, 'tindeqMax', 0, 200) &&
+             (!('edgeSize' in strength) ||
+               (strength.edgeSize is number &&
+                strength.edgeSize > 0 &&
+                strength.edgeSize <= 100)) &&
+             (!('readiness' in strength) ||
+               (strength.readiness is string &&
+                strength.readiness in ['Optimal', 'Recovering', 'Fatigued']));
+    }
+
+    function isValidOptionalStrength(data) {
+      return !('strength' in data) || isValidStrengthMap(data.strength);
+    }
+
+    function isValidProfileMap(profile) {
+      return isValidMap(profile, ['ftp', 'weightKg', 'maxHr', 'restingHr']) &&
+             profile.keys().size() > 0 &&
+             isValidOptionalMapNumber(profile, 'ftp', 50, 600) &&
+             isValidOptionalMapNumber(profile, 'weightKg', 30, 200) &&
+             isValidOptionalMapNumber(profile, 'maxHr', 100, 240) &&
+             isValidOptionalMapNumber(profile, 'restingHr', 25, 120);
+    }
+
+    function isValidOptionalProfile(data) {
+      return !('profile' in data) || isValidProfileMap(data.profile);
+    }
+
+    function isValidWeeklyScheduleMap(schedule) {
+      return isValidMap(schedule, [
+               'lunes', 'martes', 'miercoles', 'jueves',
+               'viernes', 'sabado', 'domingo', 'notes'
+             ]) &&
+             schedule.keys().size() > 0 &&
+             isValidOptionalMapString(schedule, 'lunes', 0, 300) &&
+             isValidOptionalMapString(schedule, 'martes', 0, 300) &&
+             isValidOptionalMapString(schedule, 'miercoles', 0, 300) &&
+             isValidOptionalMapString(schedule, 'jueves', 0, 300) &&
+             isValidOptionalMapString(schedule, 'viernes', 0, 300) &&
+             isValidOptionalMapString(schedule, 'sabado', 0, 300) &&
+             isValidOptionalMapString(schedule, 'domingo', 0, 300) &&
+             isValidOptionalMapString(schedule, 'notes', 0, 1000);
+    }
+
+    function isValidOptionalWeeklySchedule(data) {
+      return !('weeklySchedule' in data) || isValidWeeklyScheduleMap(data.weeklySchedule);
+    }
+
+    function isValidAthleteMemoryMap(memory) {
+      return isValidMap(memory, ['summary', 'updatedAt', 'messagesCovered']) &&
+             memory.keys().size() > 0 &&
+             isValidOptionalMapString(memory, 'summary', 0, 6000) &&
+             isValidOptionalUpdatedAt(memory) &&
+             isValidOptionalMapNumber(memory, 'messagesCovered', 0, 100000);
+    }
+
+    function isValidOptionalAthleteMemory(data) {
+      return !('athleteMemory' in data) || isValidAthleteMemoryMap(data.athleteMemory);
+    }
+
+    function isValidUserDoc(data) {
+      return hasOnlyAllowedFields([
+               'chatHistory', 'strength', 'profile', 'weeklySchedule', 'athleteMemory'
+             ]) &&
+             data.keys().size() > 0 &&
+             isValidChatHistory(data) &&
+             isValidOptionalStrength(data) &&
+             isValidOptionalProfile(data) &&
+             isValidOptionalWeeklySchedule(data) &&
+             isValidOptionalAthleteMemory(data);
+    }
+
+    function isValidStravaTokens(data) {
+      return hasOnlyAllowedFields(['accessToken', 'refreshToken', 'expiresAt', 'updatedAt']) &&
+             hasRequiredFields(['accessToken', 'refreshToken', 'expiresAt']) &&
+             isValidString(data.accessToken, 1, 512) &&
+             isValidString(data.refreshToken, 1, 512) &&
+             data.expiresAt is number &&
+             data.expiresAt > 0 &&
+             data.expiresAt <= 10000000000 &&
+             isValidOptionalUpdatedAt(data);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Default deny for all unspecified paths
+    match /{document=**} {
+      allow read, write: if false;
     }
 
     match /users/{userId} {
       allow read: if isOwner(userId);
-      allow create: if isOwner(userId);
-      allow update: if isOwner(userId);
+      allow create: if isOwner(userId) && uidUnchanged() && isValidUserDoc(request.resource.data);
+      allow update: if isOwner(userId) && uidNotModified() && isValidUserDoc(request.resource.data);
+      allow delete: if false;
+
+      // Private Strava OAuth token storage for automatic refresh
+      match /private/strava {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && uidUnchanged() && isValidStravaTokens(request.resource.data);
+        allow update: if isOwner(userId) && uidNotModified() && isValidStravaTokens(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
     }
   }
 }

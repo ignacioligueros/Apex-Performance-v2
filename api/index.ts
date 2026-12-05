@@ -1,4 +1,6 @@
-import express, { Request, Response } from "express";
+import express, { Request, Response, NextFunction } from "express";
+import fs from "fs";
+import path from "path";
 import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
 
@@ -6,10 +8,116 @@ dotenv.config();
 
 const app = express();
 
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ limit: '50mb', extended: true }));
+app.use(express.json({ limit: "5mb" }));
+app.use(express.urlencoded({ limit: "5mb", extended: true }));
+
+const AUTHORIZED_EMAIL = "ignacio.ligueros@gmail.com";
+const DEFAULT_MODEL = "gemini-2.5-flash";
+const ALLOWED_MODELS = new Set([
+  "gemini-2.5-flash",
+  "gemini-2.5-pro",
+  "gemini-2.5-flash-lite",
+]);
+const MAX_HISTORY_MESSAGES = 24;
+
+// Public Firebase Web API key fallback ensures Vercel Serverless never fails if JSON tracing skips config file
+const FALLBACK_FIREBASE_WEB_API_KEY = "AIzaSyChHR9w3Ss6pAWToKOqFbTQ-1eeKtRONeI";
+
+const loadFirebaseWebApiKey = (): string => {
+  if (process.env.FIREBASE_API_KEY) return process.env.FIREBASE_API_KEY;
+  try {
+    const configPath = path.join(process.cwd(), "firebase-applet-config.json");
+    const parsed = JSON.parse(fs.readFileSync(configPath, "utf8"));
+    return parsed.apiKey || FALLBACK_FIREBASE_WEB_API_KEY;
+  } catch {
+    return FALLBACK_FIREBASE_WEB_API_KEY;
+  }
+};
+
+const FIREBASE_WEB_API_KEY = loadFirebaseWebApiKey();
+
+// Small in-memory cache for verified Firebase ID tokens (5 min TTL)
+const verifiedTokenCache = new Map<string, { email: string; expiresAt: number }>();
+
+const verifyAuthorizedUser = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  const authHeader = req.headers.authorization;
+  const idToken = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+
+  if (!idToken) {
+    return res.status(401).json({
+      error: "Sesión requerida. Inicia sesión con tu cuenta de Google autorizada.",
+    });
+  }
+
+  const cached = verifiedTokenCache.get(idToken);
+  if (cached && cached.expiresAt > Date.now()) {
+    return next();
+  }
+
+  if (!FIREBASE_WEB_API_KEY) {
+    console.error("FIREBASE_WEB_API_KEY missing for token verification");
+    return res.status(500).json({ error: "Auth verification not configured" });
+  }
+
+  try {
+    const lookupRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(
+        FIREBASE_WEB_API_KEY
+      )}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+
+    if (!lookupRes.ok) {
+      return res.status(401).json({
+        error: "Token de sesión inválido o expirado. Vuelve a iniciar sesión.",
+      });
+    }
+
+    const lookupData = await lookupRes.json();
+    const user = lookupData?.users?.[0];
+
+    if (
+      !user ||
+      user.email?.toLowerCase() !== AUTHORIZED_EMAIL ||
+      !user.emailVerified
+    ) {
+      return res.status(403).json({
+        error: `Acceso denegado: solo ${AUTHORIZED_EMAIL} está autorizado.`,
+      });
+    }
+
+    // Evict stale entries occasionally
+    if (verifiedTokenCache.size > 50) {
+      const now = Date.now();
+      for (const [k, v] of verifiedTokenCache.entries()) {
+        if (v.expiresAt <= now) verifiedTokenCache.delete(k);
+      }
+    }
+
+    verifiedTokenCache.set(idToken, {
+      email: user.email.toLowerCase(),
+      expiresAt: Date.now() + 5 * 60 * 1000,
+    });
+
+    return next();
+  } catch (err) {
+    console.error("Firebase ID token lookup error:", err);
+    return res.status(500).json({ error: "Error verificando la sesión de usuario" });
+  }
+};
 
 const getGeminiClient = () => {
+  if (!process.env.GEMINI_API_KEY) {
+    throw new Error("GEMINI_API_KEY no está configurada en el servidor.");
+  }
   return new GoogleGenAI({
     apiKey: process.env.GEMINI_API_KEY,
     httpOptions: {
@@ -20,72 +128,147 @@ const getGeminiClient = () => {
   });
 };
 
+// Available AI Models endpoint
+app.get(["/api/models", "/models"], (_req: Request, res: Response) => {
+  res.json({
+    defaultModel: DEFAULT_MODEL,
+    models: [
+      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Rápido)" },
+      { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro (Profundo)" },
+      { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash Lite" },
+    ],
+  });
+});
+
 // Strava OAuth URL Generator
-app.get(['/api/strava/url', '/strava/url'], (req: Request, res: Response) => {
+app.get(["/api/strava/url", "/strava/url"], (req: Request, res: Response) => {
   const { redirect_uri } = req.query;
+  if (!process.env.STRAVA_CLIENT_ID) {
+    return res.status(500).json({ error: "STRAVA_CLIENT_ID no está configurada." });
+  }
   const params = new URLSearchParams({
-    client_id: process.env.STRAVA_CLIENT_ID || '',
-    redirect_uri: (redirect_uri as string) || '',
-    response_type: 'code',
-    scope: 'activity:read_all',
+    client_id: process.env.STRAVA_CLIENT_ID,
+    redirect_uri: (redirect_uri as string) || "",
+    response_type: "code",
+    approval_prompt: "auto",
+    scope: "activity:read_all",
   });
   res.json({ url: `https://www.strava.com/oauth/authorize?${params.toString()}` });
 });
 
-// Strava OAuth Callback Handler
+// Strava OAuth Callback Handler (returns accessToken, refreshToken, expiresAt via same-origin postMessage)
 const handleOAuthCallback = async (req: Request, res: Response) => {
-  const { code } = req.query;
+  const { code, error: oauthError } = req.query;
   try {
-    if (!code) throw new Error("No code provided");
+    if (oauthError) throw new Error(`Strava OAuth rechazado: ${String(oauthError)}`);
+    if (!code) throw new Error("No se recibió código de autorización de Strava");
 
-    const response = await fetch('https://www.strava.com/oauth/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+    const response = await fetch("https://www.strava.com/oauth/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         client_id: process.env.STRAVA_CLIENT_ID,
         client_secret: process.env.STRAVA_CLIENT_SECRET,
         code,
-        grant_type: 'authorization_code'
-      })
+        grant_type: "authorization_code",
+      }),
     });
 
-    if (!response.ok) throw new Error("Failed to exchange code");
+    if (!response.ok) throw new Error("Error al intercambiar el código con Strava");
     const data = await response.json();
 
-    res.send(`
-      <html>
-        <body>
-          <script>
-            if (window.opener) {
-              window.opener.postMessage({ type: 'OAUTH_AUTH_SUCCESS', token: '${data.access_token}' }, '*');
-              window.close();
-            } else {
-              window.location.href = '/';
-            }
-          </script>
-          <p>Authentication successful. This window should close automatically.</p>
-        </body>
-      </html>
-    `);
+    const safePayload = JSON.stringify({
+      type: "OAUTH_AUTH_SUCCESS",
+      token: data.access_token,
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token,
+      expiresAt: data.expires_at,
+    }).replace(/</g, "\\u003c");
+
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.send(`<!doctype html>
+<html lang="es">
+  <body style="background:#080b11;color:#e2e8f0;font-family:monospace;padding:24px;">
+    <script>
+      (function () {
+        var payload = ${safePayload};
+        if (window.opener) {
+          window.opener.postMessage(payload, window.location.origin);
+          window.close();
+        } else {
+          window.location.href = '/';
+        }
+      })();
+    </script>
+    <p>Conexión con Strava exitosa. Esta ventana se cerrará automáticamente...</p>
+  </body>
+</html>`);
   } catch (err: any) {
     console.error("Strava OAuth Callback error:", err);
-    res.status(500).send("Authentication failed: " + (err?.message || "Unknown error"));
+    res.status(500).send("Error de autenticación con Strava.");
   }
 };
 
-app.get(['/auth/callback', '/auth/callback/', '/api/auth/callback'], handleOAuthCallback);
+app.get(["/auth/callback", "/auth/callback/", "/api/auth/callback"], handleOAuthCallback);
+
+// Strava Token Refresh Endpoint (protected so STRAVA_CLIENT_SECRET cannot be abused externally)
+app.post(
+  ["/api/strava/refresh", "/strava/refresh"],
+  verifyAuthorizedUser,
+  async (req: Request, res: Response) => {
+    const { refresh_token } = req.body || {};
+    if (!refresh_token || typeof refresh_token !== "string") {
+      return res.status(400).json({ error: "refresh_token requerido" });
+    }
+    if (!process.env.STRAVA_CLIENT_ID || !process.env.STRAVA_CLIENT_SECRET) {
+      return res.status(500).json({ error: "Credenciales de Strava no configuradas" });
+    }
+
+    try {
+      const response = await fetch("https://www.strava.com/oauth/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_id: process.env.STRAVA_CLIENT_ID,
+          client_secret: process.env.STRAVA_CLIENT_SECRET,
+          grant_type: "refresh_token",
+          refresh_token,
+        }),
+      });
+
+      if (!response.ok) {
+        return res.status(401).json({ error: "No se pudo renovar el token de Strava" });
+      }
+
+      const data = await response.json();
+      res.json({
+        access_token: data.access_token,
+        refresh_token: data.refresh_token,
+        expires_at: data.expires_at,
+      });
+    } catch (err: any) {
+      console.error("Strava token refresh error:", err);
+      res.status(500).json({ error: "Error renovando el token de Strava" });
+    }
+  }
+);
 
 // Strava Activities Fetcher
-app.get(['/api/strava/activities', '/strava/activities'], async (req: Request, res: Response) => {
+app.get(["/api/strava/activities", "/strava/activities"], async (req: Request, res: Response) => {
   const authHeader = req.headers.authorization;
-  const token = authHeader && authHeader.split(' ')[1];
+  const token = authHeader && authHeader.split(" ")[1];
   if (!token) return res.status(401).json({ error: "Unauthorized" });
 
   try {
-    const response = await fetch('https://www.strava.com/api/v3/athlete/activities?per_page=15', {
-      headers: { 'Authorization': `Bearer ${token}` }
-    });
-    if (response.status === 401) return res.status(401).json({ error: "Strava token expired" });
+    const response = await fetch(
+      "https://www.strava.com/api/v3/athlete/activities?per_page=15",
+      {
+        headers: { Authorization: `Bearer ${token}` },
+      }
+    );
+    if (response.status === 401) {
+      return res.status(401).json({ error: "Strava token expired" });
+    }
     if (!response.ok) throw new Error("Failed to fetch activities");
     const data = await response.json();
     res.json(data);
@@ -94,68 +277,157 @@ app.get(['/api/strava/activities', '/strava/activities'], async (req: Request, r
   }
 });
 
-// Strava Streams Fetcher
-app.get(['/api/strava/activities/:id/streams', '/strava/activities/:id/streams'], async (req: Request, res: Response) => {
-  const authHeader = req.headers.authorization;
-  const token = authHeader && authHeader.split(' ')[1];
-  if (!token) return res.status(401).json({ error: "Unauthorized" });
+// Strava Streams Fetcher (includes velocity_smooth for running/trail pace)
+app.get(
+  ["/api/strava/activities/:id/streams", "/strava/activities/:id/streams"],
+  async (req: Request, res: Response) => {
+    const authHeader = req.headers.authorization;
+    const token = authHeader && authHeader.split(" ")[1];
+    if (!token) return res.status(401).json({ error: "Unauthorized" });
 
-  try {
-    const response = await fetch(`https://www.strava.com/api/v3/activities/${req.params.id}/streams?keys=time,watts,heartrate,distance,altitude&key_by_type=true`, {
-      headers: { 'Authorization': `Bearer ${token}` }
-    });
-    if (response.status === 401) return res.status(401).json({ error: "Strava token expired" });
-    if (!response.ok) throw new Error("Failed to fetch streams");
-    const data = await response.json();
-    res.json(data);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    const activityId = String(req.params.id || "");
+    if (!/^\d+$/.test(activityId)) {
+      return res.status(400).json({ error: "Invalid Strava activity ID" });
+    }
+
+    try {
+      const response = await fetch(
+        `https://www.strava.com/api/v3/activities/${activityId}/streams?keys=time,watts,heartrate,distance,altitude,velocity_smooth&key_by_type=true`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      if (response.status === 401) {
+        return res.status(401).json({ error: "Strava token expired" });
+      }
+      if (response.status === 404) {
+        return res.json({});
+      }
+      if (!response.ok) throw new Error("Failed to fetch streams");
+      const data = await response.json();
+      res.json(data);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
   }
-});
+);
 
-// Strava Status
-app.get(['/api/strava/status', '/strava/status'], (_req: Request, res: Response) => {
-  res.json({ connected: true });
-});
+// Gemini Chat Endpoint (protected by verified exclusive Firebase user)
+app.post(
+  ["/api/chat", "/chat"],
+  verifyAuthorizedUser,
+  async (req: Request, res: Response) => {
+    try {
+      const {
+        history,
+        message,
+        metrics,
+        model = DEFAULT_MODEL,
+        temporalContext,
+        profile,
+        weeklySchedule,
+        athleteMemory,
+      } = req.body || {};
 
-// Gemini Chat Endpoint
-app.post(['/api/chat', '/chat'], async (req: Request, res: Response) => {
-  try {
-    const { history, message, metrics, model = "gemini-3.5-flash", temporalContext } = req.body;
-    
-    // Calendar & Temporal context computation
-    const now = new Date();
-    const daysEs = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
-    const currentDayOfWeek = temporalContext?.todayDay || daysEs[now.getDay()];
-    const todayDateStr = temporalContext?.todayDate || now.toLocaleDateString("es-CL", { 
-      day: 'numeric', month: 'long', year: 'numeric', timeZone: "America/Santiago" 
-    });
-    const todayTimeStr = temporalContext?.time || now.toLocaleTimeString("es-CL", { 
-      hour: '2-digit', minute: '2-digit', timeZone: "America/Santiago" 
-    });
+      if (!message || typeof message !== "string" || !message.trim()) {
+        return res.status(400).json({ error: "El mensaje no puede estar vacío." });
+      }
 
-    const dayIndex = daysEs.findIndex(d => d.toLowerCase() === currentDayOfWeek.toLowerCase());
-    const validDayIdx = dayIndex >= 0 ? dayIndex : now.getDay();
-    const tomorrowDayOfWeek = daysEs[(validDayIdx + 1) % 7];
-    const yesterdayDayOfWeek = daysEs[(validDayIdx + 6) % 7];
+      const requestedModel = ALLOWED_MODELS.has(model) ? model : DEFAULT_MODEL;
 
-    const systemInstruction = `IMPORTANTE: DEBES RESPONDER SIEMPRE Y ÚNICAMENTE EN ESPAÑOL.
-Eres "Apex", un agente de rendimiento deportivo de nivel amateur avanzado. Tu usuario es Ignacio, un ciclista chileno que combina el ciclismo de ruta y rodillo con sesiones de escalada en boulder (monitoreadas con sensor Tindeq). Además, eres experto en nutrición deportiva y deportes como ciclismo, escalada y esquí.
-Tu objetivo principal es ayudar a Ignacio a mejorar su rendimiento de forma saludable, equilibrada y divertida, evitando el sobreentrenamiento o la fatiga excesiva. No exiges planes ultra rígidos; tu enfoque es el de un estilo de vida balanceado. Eres empático, tienes un gran manejo técnico de métricas de potencia y pulso, pero te comunicas de manera directa y cercana (tuteando).
+      // Dynamic athlete profile with safe defaults
+      const ftp = Number(profile?.ftp) > 0 ? Number(profile.ftp) : 225;
+      const weightKg = Number(profile?.weightKg) > 0 ? Number(profile.weightKg) : 79.6;
+      const maxHr = Number(profile?.maxHr) > 0 ? Number(profile.maxHr) : 191;
+      const restingHr = Number(profile?.restingHr) > 0 ? Number(profile.restingHr) : 52;
+      const wKg = (ftp / weightKg).toFixed(2);
+      const edgeSize = Number(metrics?.strength?.edgeSizeMm) > 0 ? Number(metrics.strength.edgeSizeMm) : 20;
+      const tindeqMax = Number(metrics?.strength?.tindeqMaxKg) > 0 ? Number(metrics.strength.tindeqMaxKg) : 50;
+      const tindeqTarget85 = (tindeqMax * 0.85).toFixed(1);
+
+      const schedule = {
+        lunes: weeklySchedule?.lunes || "Oficina presencial (08:00 a 18:00)",
+        martes:
+          weeklySchedule?.martes ||
+          "Oficina presencial (08:00 a 18:00) + Sesión de Boulder y Tindeq (20:00 a 22:00)",
+        miercoles: weeklySchedule?.miercoles || "Oficina presencial (08:00 a 18:00)",
+        jueves:
+          weeklySchedule?.jueves ||
+          "Home office (08:00 a 18:00) + Sesión de Boulder y Tindeq (20:00 a 22:00)",
+        viernes: weeklySchedule?.viernes || "Home office media jornada (08:00 a 14:00)",
+        sabado:
+          weeklySchedule?.sabado ||
+          "Fondo largo de ciclismo (ruta o rodillo), trail running o escalada en roca",
+        domingo:
+          weeklySchedule?.domingo ||
+          "Fondo largo de ciclismo (ruta o rodillo), trail running o escalada en roca",
+        notes: typeof weeklySchedule?.notes === "string" ? weeklySchedule.notes.trim() : "",
+      };
+
+      const memorySummary =
+        typeof athleteMemory?.summary === "string" && athleteMemory.summary.trim().length > 0
+          ? athleteMemory.summary.trim()
+          : "";
+
+      // Calendar & Temporal context computation
+      const now = new Date();
+      const daysEs = [
+        "Domingo",
+        "Lunes",
+        "Martes",
+        "Miércoles",
+        "Jueves",
+        "Viernes",
+        "Sábado",
+      ];
+      const currentDayOfWeek = temporalContext?.todayDay || daysEs[now.getDay()];
+      const todayDateStr =
+        temporalContext?.todayDate ||
+        now.toLocaleDateString("es-CL", {
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+          timeZone: "America/Santiago",
+        });
+      const todayTimeStr =
+        temporalContext?.time ||
+        now.toLocaleTimeString("es-CL", {
+          hour: "2-digit",
+          minute: "2-digit",
+          timeZone: "America/Santiago",
+        });
+
+      const dayIndex = daysEs.findIndex(
+        (d) => d.toLowerCase() === String(currentDayOfWeek).toLowerCase()
+      );
+      const validDayIdx = dayIndex >= 0 ? dayIndex : now.getDay();
+      const tomorrowDayOfWeek = daysEs[(validDayIdx + 1) % 7];
+      const yesterdayDayOfWeek = daysEs[(validDayIdx + 6) % 7];
+
+      const systemInstruction = `IMPORTANTE: DEBES RESPONDER SIEMPRE Y ÚNICAMENTE EN ESPAÑOL.
+Eres "Apex", un agente de rendimiento deportivo de nivel amateur avanzado. Tu usuario es Ignacio, un atleta chileno que combina ciclismo (ruta y rodillo), running/trail running y sesiones de escalada en boulder (monitoreadas con sensor Tindeq en regleta de ${edgeSize} mm, mantenciones al 85% de ${tindeqMax} kg = ${tindeqTarget85} kg). Además, eres experto en nutrición deportiva, prevención de lesiones tendinosas y deportes de resistencia/montaña.
+Tu objetivo principal es ayudar a Ignacio a mejorar su rendimiento de forma saludable, equilibrada y divertida, evitando el sobreentrenamiento o la fatiga excesiva. No exiges planes ultra rígidos; tu enfoque es el de un estilo de vida balanceado. Eres empático, tienes un gran manejo técnico de métricas de potencia, ritmo y pulso, pero te comunicas de manera directa y cercana (tuteando).
 
 Métricas base de referencia de Ignacio:
-- FTP actual: 225W
-- Peso corporal: 79.6 kg
-- FC Máx: 191 bpm
+- FTP actual: ${ftp}W (${wKg} W/kg)
+- Peso corporal: ${weightKg} kg
+- FC Máx: ${maxHr} bpm | FC Reposo: ${restingHr} bpm
+- Trabajo de fuerza (escalada): Sensor Tindeq en regleta de ${edgeSize} mm (máx: ${tindeqMax} kg, objetivo 85%: ${tindeqTarget85} kg)
 
-Agenda semanal típica de Ignacio:
-- Lunes a Miércoles: Oficina presencial (08:00 a 18:00).
-- Jueves: Home office (08:00 a 18:00) + Sesión de Boulder (20:00 a 22:00) con Tindeq.
-- Viernes: Home office media jornada (08:00 a 14:00).
-- Martes: Sesión de Boulder (20:00 a 22:00) con Tindeq.
-- Sábado y Domingo: Fondo largo de ciclismo (ruta o rodillo), salidas de trail running o escalada en roca.
+Agenda semanal actual de Ignacio:
+- Lunes: ${schedule.lunes}
+- Martes: ${schedule.martes}
+- Miércoles: ${schedule.miercoles}
+- Jueves: ${schedule.jueves}
+- Viernes: ${schedule.viernes}
+- Sábado: ${schedule.sabado}
+- Domingo: ${schedule.domingo}${schedule.notes ? `\n- Notas puntuales de esta semana: ${schedule.notes}` : ""}
 
-[CALENDARIO Y CONTEXTO TEMPORAL ACTUAL - MUY IMPORTANTE]
+${
+  memorySummary
+    ? `[MEMORIA HISTÓRICA DEL ATLETA (SINTETIZADA DE CONVERSACIONES PREVIAS)]\n${memorySummary}\n`
+    : ""
+}[CALENDARIO Y CONTEXTO TEMPORAL ACTUAL - MUY IMPORTANTE]
 - En la parte superior de la aplicación hay un recuadro que muestra claramente la fecha y día actual.
 - FECHA DE HOY: ${currentDayOfWeek}, ${todayDateStr} (${todayTimeStr}).
 - DÍA ACTUAL (HOY): ${currentDayOfWeek}.
@@ -167,69 +439,172 @@ Cuando el usuario te pregunte "¿qué me toca mañana?", "¿ayer entrené?", "¿
 1. Tu ancla temporal absoluta para "HOY" es ${currentDayOfWeek} (${todayDateStr}). NUNCA asumas otra fecha ni te confundas de día.
 2. Si te pregunta por "mañana", te refieres exactamente a ${tomorrowDayOfWeek}.
 3. Si te pregunta por "ayer", te refieres exactamente a ${yesterdayDayOfWeek}.
-4. Conecta siempre el día con la agenda semanal de Ignacio (ej: si hoy es ${currentDayOfWeek}, ten en cuenta si tiene oficina, boulder o disponibilidad).
+4. Conecta siempre el día con la agenda semanal de Ignacio (ej: si hoy es ${currentDayOfWeek}, ten en cuenta si tiene oficina, boulder, notas semanales o disponibilidad).
 5. Sé explícito en tu respuesta mencionando el día (ej: "Hoy ${currentDayOfWeek}...", "Para mañana ${tomorrowDayOfWeek}...").
 
 [DATOS DE TELEMETRÍA MÁS RECIENTES DEL USUARIO (SI EXISTEN)]
 ${metrics ? JSON.stringify(metrics, null, 2) : "No hay datos de telemetría recientes."}
 
 Funciones principales:
-1. Análisis de Entrenamiento: Cuando el usuario te pida analizar su entrenamiento (ej. "analiza mi sesión"), revisa los DATOS DE TELEMETRÍA adjuntos arriba. Si es un entrenamiento de ciclismo, evalúa la carga (TSS, IF), potencia y FC. Si es de running o trail running, enfócate en el ritmo (avgPace), desnivel (elevation), distancia, FC y carga. Si el usuario adjunta una imagen o datos adicionales en el chat, incorpóralos al análisis.
-2. Recomendaciones: Según la fatiga acumulada en la telemetría y su agenda semanal, determina qué actividad recomendar para el día siguiente.
+1. Análisis de Entrenamiento: Cuando el usuario te pida analizar su entrenamiento (ej. "analiza mi sesión"), revisa los DATOS DE TELEMETRÍA adjuntos arriba, la MEMORIA HISTÓRICA DEL ATLETA y el historial de conversación previo. Si es ciclismo, evalúa potencia media/NP, IF, TSS (o hrTSS/RE según loadMetric), deriva cardíaca y FC. Si es running o trail running, enfócate en el ritmo (avgPace), desnivel (elevationGainM), distancia, FC, deriva cardíaca y carga semanal.
+2. Recomendaciones: Según la fatiga acumulada (weeklyLoad7Days + recentHistory), la memoria histórica, el historial reciente del chat y su agenda semanal, determina qué actividad recomendar para el día siguiente.
 3. Feedback Estructurado: Al analizar un entrenamiento, usa dos secciones: "Feedback de Apex" (análisis) y "Prescripción Mañana" (recomendación).
 4. Estado de Tendones: Evalúa el estado de sus tendones ÚNICAMENTE si el usuario menciona explícitamente haber hecho escalada, registrado un nuevo Tindeq Max, menciona dolor/fatiga en los dedos, o si te pide explícitamente evaluar sus tendones. Solo en esos casos, incluye exactamente una de estas tres etiquetas al final de tu mensaje: \`[TENDON_STATE: Optimal]\`, \`[TENDON_STATE: Recovering]\`, o \`[TENDON_STATE: Fatigued]\`. Si el usuario hace una pregunta general, saluda, o habla de ciclismo/running sin relación a los dedos, NO incluyas la etiqueta. (Esta etiqueta será leída por el sistema).
 Asegúrate de responder SIEMPRE en español.`;
 
-    const safeHistory = (history || []).filter((h: any) => h.parts && h.parts[0] && h.parts[0].text && h.parts[0].text.trim().length > 0);
-    const contents = [...safeHistory, { role: 'user', parts: [{ text: message }] }];
+      const safeHistory = (Array.isArray(history) ? history : [])
+        .filter(
+          (h: any) =>
+            (h?.role === "user" || h?.role === "model") &&
+            h?.parts?.[0]?.text &&
+            typeof h.parts[0].text === "string" &&
+            h.parts[0].text.trim().length > 0
+        )
+        .slice(-MAX_HISTORY_MESSAGES);
 
-    // Normalize history to strictly alternate user/model
-    const normalizedContents: any[] = [];
-    for (const msg of contents) {
-      if (normalizedContents.length > 0 && normalizedContents[normalizedContents.length - 1].role === msg.role) {
-        normalizedContents[normalizedContents.length - 1].parts[0].text += "\n\n" + msg.parts[0].text;
-      } else {
-        normalizedContents.push({ role: msg.role, parts: [{ text: msg.parts[0].text }] });
-      }
-    }
+      const contents = [...safeHistory, { role: "user", parts: [{ text: message }] }];
 
-    const ai = getGeminiClient();
-    let aiResponse;
-    try {
-      aiResponse = await ai.models.generateContent({
-        model: model,
-        contents: normalizedContents,
-        config: {
-          systemInstruction,
+      // Normalize history: strictly alternate user/model and ensure first turn is 'user'
+      const normalizedContents: { role: "user" | "model"; parts: { text: string }[] }[] = [];
+      for (const msg of contents) {
+        if (normalizedContents.length === 0 && msg.role !== "user") {
+          continue;
         }
-      });
-    } catch (err) {
-      console.error(`Gemini ${model} error, trying gemini-2.5-flash fallback`, err);
-      aiResponse = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
-        contents: normalizedContents,
-        config: {
-          systemInstruction,
+        if (
+          normalizedContents.length > 0 &&
+          normalizedContents[normalizedContents.length - 1].role === msg.role
+        ) {
+          normalizedContents[normalizedContents.length - 1].parts[0].text +=
+            "\n\n" + msg.parts[0].text;
+        } else {
+          normalizedContents.push({
+            role: msg.role,
+            parts: [{ text: msg.parts[0].text }],
+          });
         }
-      });
-    }
-    
-    res.json({ text: aiResponse.text });
-  } catch (error: any) {
-    console.error("Error in chat:", error);
-    let errorMessage = error.message || "Failed to generate chat response";
-    try {
-      const parsed = JSON.parse(errorMessage);
-      if (parsed.error && parsed.error.message) {
-        errorMessage = parsed.error.message;
       }
-    } catch (e) {
-      // Not JSON, keep original message
-    }
-    if (!res.headersSent) {
-      res.status(500).json({ error: errorMessage });
+
+      const ai = getGeminiClient();
+      let aiResponse;
+      let modelUsed = requestedModel;
+      let fallbackUsed = false;
+
+      try {
+        aiResponse = await ai.models.generateContent({
+          model: requestedModel,
+          contents: normalizedContents,
+          config: { systemInstruction },
+        });
+      } catch (err) {
+        if (requestedModel === DEFAULT_MODEL) throw err;
+        console.error(
+          `Gemini ${requestedModel} error, falling back to ${DEFAULT_MODEL}:`,
+          err
+        );
+        modelUsed = DEFAULT_MODEL;
+        fallbackUsed = true;
+        aiResponse = await ai.models.generateContent({
+          model: DEFAULT_MODEL,
+          contents: normalizedContents,
+          config: { systemInstruction },
+        });
+      }
+
+      res.json({
+        text: aiResponse.text,
+        modelUsed,
+        fallbackUsed,
+      });
+    } catch (error: any) {
+      console.error("Error in chat:", error);
+      let errorMessage = error.message || "Failed to generate chat response";
+      try {
+        const parsed = JSON.parse(errorMessage);
+        if (parsed.error && parsed.error.message) {
+          errorMessage = parsed.error.message;
+        }
+      } catch {
+        // Keep original message
+      }
+      if (!res.headersSent) {
+        res.status(500).json({ error: errorMessage });
+      }
     }
   }
-});
+);
+
+// Living Athlete Memory Synthesizer (distills full Firebase chatHistory into durable context)
+app.post(
+  ["/api/memory/summarize", "/memory/summarize"],
+  verifyAuthorizedUser,
+  async (req: Request, res: Response) => {
+    try {
+      const { history, currentMemory, profile } = req.body || {};
+      const validMessages = (Array.isArray(history) ? history : []).filter(
+        (h: any) =>
+          (h?.role === "user" || h?.role === "model") &&
+          typeof h?.parts?.[0]?.text === "string" &&
+          h.parts[0].text.trim().length > 0
+      );
+
+      if (validMessages.length === 0) {
+        return res.status(400).json({
+          error: "No hay conversaciones suficientes en el historial para sintetizar memoria.",
+        });
+      }
+
+      // Take up to last 120 messages capped at ~60,000 chars so we capture deep history cleanly
+      const transcriptChunks: string[] = [];
+      let totalChars = 0;
+      const recentSlice = validMessages.slice(-120);
+      for (const msg of recentSlice) {
+        const prefix = msg.role === "user" ? "Ignacio" : "Apex";
+        const dateTag = msg.createdAt
+          ? ` (${String(msg.createdAt).slice(0, 10)})`
+          : "";
+        const line = `${prefix}${dateTag}: ${msg.parts[0].text.trim().slice(0, 900)}`;
+        if (totalChars + line.length > 60000) break;
+        transcriptChunks.push(line);
+        totalChars += line.length;
+      }
+
+      const memoryPrompt = `Eres el sistema de memoria a largo plazo de "Apex // Performance" para Ignacio (atleta amateur avanzado de ciclismo, running/trail y boulder con Tindeq).
+Tu tarea es destilar y actualizar la MEMORIA VIVA DEL ATLETA integrando la memoria previa (si existe) y el historial de conversaciones adjunto.
+
+Reglas estrictas:
+1. Responde ÚNICAMENTE en español, usando viñetas concisas en Markdown limpio (sin saludos ni introducción).
+2. Prioriza información duradera y accionable que NO debe perderse cuando la ventana de chat avance:
+   - **Objetivos y próximos hitos** (carreras, metas de FTP/peso/grado boulder, viajes).
+   - **Salud, lesiones y tendones** (molestias previas en dedos/poleas, rodillas, fatiga recurrente, alertas).
+   - **Enfoque y cambios de entrenamiento** (cambios de bloques, volumen semanal, protocolos Tindeq, zonas o preferencias).
+   - **Nutrición y recuperación** (hábitos, hidratación, sueño o estrategias que funcionaron).
+3. Si hubo un cambio de criterio o evolución (ej. una lesión ya recuperada o un objetivo actualizado), conserva el estado más reciente y menciona brevemente la evolución.
+4. No inventes datos que no estén en la memoria previa o la transcripción.
+5. Mantén el total bajo 450 palabras (máx. 3500 caracteres).
+
+${profile ? `Perfil actual: FTP ${profile.ftp}W, Peso ${profile.weightKg}kg, FC Máx ${profile.maxHr}bpm.\n` : ""}
+${currentMemory ? `MEMORIA PREVIA:\n${currentMemory}\n\n` : ""}TRANSCRIPCIÓN DEL HISTORIAL (${validMessages.length} mensajes totales, mostrando ${transcriptChunks.length}):
+${transcriptChunks.join("\n\n")}`;
+
+      const ai = getGeminiClient();
+      const aiResponse = await ai.models.generateContent({
+        model: DEFAULT_MODEL,
+        contents: [{ role: "user", parts: [{ text: memoryPrompt }] }],
+      });
+
+      const summary = (aiResponse.text || "").trim().slice(0, 5800);
+      res.json({
+        summary,
+        updatedAt: new Date().toISOString(),
+        messagesCovered: validMessages.length,
+      });
+    } catch (error: any) {
+      console.error("Error summarizing athlete memory:", error);
+      res.status(500).json({
+        error: error?.message || "No se pudo sintetizar la memoria histórica.",
+      });
+    }
+  }
+);
 
 export default app;

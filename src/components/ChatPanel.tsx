@@ -1,19 +1,105 @@
-import { useState, useRef, useEffect } from 'react';
-import { Send, Sparkles, Loader2, User, Zap, ChevronUp, Calendar } from 'lucide-react';
+import { useState, useRef, useEffect, useMemo } from 'react';
+import {
+  Send,
+  Sparkles,
+  Loader2,
+  User,
+  Zap,
+  ChevronUp,
+  Calendar,
+  Lock,
+  Brain,
+} from 'lucide-react';
 import Markdown from 'react-markdown';
+import { AthleteMemory, ChatMessage } from '../types';
 
-export const ChatPanel = ({ chatHistory, setChatHistory, onSendMessage, loading, selectedModel, setSelectedModel }: any) => {
-  const [message, setMessage] = useState('');
-  const [showAllHistory, setShowAllHistory] = useState(false);
-  const endOfMessagesRef = useRef<HTMLDivElement>(null);
+interface ChatPanelProps {
+  chatHistory: ChatMessage[];
+  athleteMemory: AthleteMemory | null;
+  onSendMessage: (message: string, isAnalysisRequest?: boolean) => void;
+  onOpenMemory: () => void;
+  loading: boolean;
+  selectedModel: string;
+  setSelectedModel: (model: string) => void;
+  isLoggedIn: boolean;
+  onLogin: () => void;
+}
 
-  const todayLabel = new Date().toLocaleDateString('es-CL', { 
-    weekday: 'short', 
-    day: 'numeric', 
-    month: 'short' 
+const MODEL_OPTIONS = [
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Rápido)' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Profundo)' },
+  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite' },
+];
+
+const formatTodayLabel = () =>
+  new Date().toLocaleDateString('es-CL', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
   });
 
-  const handleSubmit = (e: React.FormEvent) => {
+const getDateGroupKeyAndLabel = (iso?: string): { key: string; label: string } => {
+  if (!iso) {
+    return { key: 'legacy', label: 'Historial previo' };
+  }
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) {
+    return { key: 'legacy', label: 'Historial previo' };
+  }
+
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const startOfMsg = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+  const diffDays = Math.round(
+    (startOfToday.getTime() - startOfMsg.getTime()) / (1000 * 60 * 60 * 24)
+  );
+
+  const key = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(
+    parsed.getDate()
+  ).padStart(2, '0')}`;
+
+  if (diffDays === 0) return { key, label: 'Hoy' };
+  if (diffDays === 1) return { key, label: 'Ayer' };
+
+  const formatted = parsed.toLocaleDateString('es-CL', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  });
+  return { key, label: formatted.charAt(0).toUpperCase() + formatted.slice(1) };
+};
+
+const formatMsgTime = (iso?: string): string | null => {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+};
+
+export const ChatPanel = ({
+  chatHistory,
+  athleteMemory,
+  onSendMessage,
+  onOpenMemory,
+  loading,
+  selectedModel,
+  setSelectedModel,
+  isLoggedIn,
+  onLogin,
+}: ChatPanelProps) => {
+  const [message, setMessage] = useState('');
+  const [showAllHistory, setShowAllHistory] = useState(false);
+  const [todayLabel, setTodayLabel] = useState(formatTodayLabel);
+  const endOfMessagesRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      setTodayLabel(formatTodayLabel());
+    }, 60000);
+    return () => window.clearInterval(interval);
+  }, []);
+
+  const handleSubmit = (e?: React.FormEvent) => {
     if (e && e.preventDefault) e.preventDefault();
     if (!message.trim() || loading) return;
     onSendMessage(message);
@@ -28,12 +114,17 @@ export const ChatPanel = ({ chatHistory, setChatHistory, onSendMessage, loading,
   const displayedHistory = showAllHistory ? chatHistory : chatHistory.slice(-DISPLAY_LIMIT);
   const hiddenCount = chatHistory.length - displayedHistory.length;
 
+  const memoryNeedsSync = useMemo(() => {
+    if (!isLoggedIn || chatHistory.length < 8) return false;
+    if (!athleteMemory?.summary) return true;
+    return chatHistory.length - (athleteMemory.messagesCovered || 0) >= 12;
+  }, [isLoggedIn, chatHistory.length, athleteMemory]);
+
   return (
     <div className="border border-slate-700/60 bg-[#12151f]/90 rounded-3xl p-5 shadow-2xl flex flex-col h-full backdrop-blur-md justify-between">
-      
       {/* Header */}
-      <div className="pb-3 border-b border-slate-800/80 mb-4 shrink-0 flex items-center justify-between">
-        <div>
+      <div className="pb-3 border-b border-slate-800/80 mb-4 shrink-0 flex items-center justify-between gap-2">
+        <div className="min-w-0">
           <div className="flex items-center gap-2.5">
             <span className="w-2.5 h-2.5 rounded-full bg-teal-400 shadow-[0_0_8px_#2dd4bf]" />
             <h2 className="text-lg font-bold tracking-tight text-white font-mono">
@@ -49,24 +140,51 @@ export const ChatPanel = ({ chatHistory, setChatHistory, onSendMessage, loading,
             </span>
           </div>
         </div>
-        <div className="shrink-0">
-          <select 
-            value={selectedModel || 'gemini-3.5-flash'} 
+        <div className="shrink-0 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onOpenMemory}
+            title={
+              athleteMemory?.summary
+                ? `Memoria activa (${athleteMemory.messagesCovered} msgs cubiertos) — clic para ver o sincronizar`
+                : 'Sintetizar memoria viva desde tu historial de Firebase'
+            }
+            aria-label="Abrir memoria histórica de Apex"
+            className={`relative p-1.5 rounded-xl border transition-colors ${
+              athleteMemory?.summary
+                ? 'bg-sky-500/15 text-sky-300 border-sky-500/40 hover:bg-sky-500/25'
+                : 'bg-[#090d14] text-slate-400 hover:text-sky-300 border-slate-700/80 hover:border-sky-500/40'
+            }`}
+          >
+            <Brain className="w-3.5 h-3.5" />
+            {memoryNeedsSync ? (
+              <span
+                className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-400 animate-pulse"
+                title="Hay conversaciones nuevas para sincronizar en tu memoria"
+              />
+            ) : null}
+          </button>
+
+          <select
+            aria-label="Selector de modelo de inteligencia artificial"
+            value={selectedModel || 'gemini-2.5-flash'}
             onChange={(e) => setSelectedModel(e.target.value)}
-            className="bg-[#090d14] border border-slate-700/80 text-teal-300 text-[10px] sm:text-xs rounded-lg px-2 py-1 outline-none focus:border-teal-500 transition-colors font-mono"
+            className="bg-[#090d14] border border-slate-700/80 text-teal-300 text-[10px] sm:text-xs rounded-xl px-2.5 py-1.5 outline-none focus:border-teal-500 transition-colors font-mono"
             disabled={loading}
           >
-            <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
-            <option value="gemini-3.5-flash">Gemini 3.5 Flash (Ultra Rápido)</option>
-            
+            {MODEL_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
           </select>
         </div>
       </div>
 
-      {/* Chat Messages */}
-      <div className="flex-1 overflow-y-auto pr-1 space-y-4 font-sans text-xs sm:text-sm custom-scrollbar min-h-[300px] max-h-[500px] lg:max-h-none">
+      {/* Chat Messages grouped by Date */}
+      <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-4 font-sans text-xs sm:text-sm custom-scrollbar">
         {chatHistory.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-slate-500 text-center space-y-3 py-10">
+          <div className="h-full flex flex-col items-center justify-center text-slate-500 text-center space-y-3 py-6">
             <div className="w-12 h-12 bg-slate-800/60 border border-slate-700 rounded-2xl flex items-center justify-center text-teal-400">
               <Sparkles className="w-6 h-6" />
             </div>
@@ -75,15 +193,27 @@ export const ChatPanel = ({ chatHistory, setChatHistory, onSendMessage, loading,
                 Performance OS Terminal
               </p>
               <p className="text-xs text-slate-500 mt-1 max-w-xs">
-                Pregúntale a Apex sobre tu recuperación, zonas de potencia, cargas de boulder o ajustes semanales.
+                Pregúntale a Apex sobre tu recuperación, zonas de potencia, cargas de boulder o
+                ajustes semanales.
               </p>
+              {!isLoggedIn ? (
+                <button
+                  type="button"
+                  onClick={onLogin}
+                  className="mt-4 inline-flex items-center gap-2 bg-teal-500/15 hover:bg-teal-500/25 text-teal-300 border border-teal-500/35 px-3.5 py-2 rounded-xl text-xs font-mono font-semibold transition-colors"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Inicia sesión para cargar tu historial</span>
+                </button>
+              ) : null}
             </div>
           </div>
         ) : (
           <>
             {hiddenCount > 0 && !showAllHistory && (
-              <div className="flex justify-center pb-2">
+              <div className="flex justify-center pb-1">
                 <button
+                  type="button"
                   onClick={() => setShowAllHistory(true)}
                   className="flex items-center gap-2 px-3 py-1.5 bg-[#1a2133] hover:bg-[#232c42] text-slate-300 border border-slate-700/50 rounded-full text-xs transition-colors"
                 >
@@ -92,33 +222,63 @@ export const ChatPanel = ({ chatHistory, setChatHistory, onSendMessage, loading,
                 </button>
               </div>
             )}
-            {displayedHistory.map((msg: any, i: number) => (
-            <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-              <div
-                className={`max-w-[92%] rounded-2xl p-4 shadow-md ${
-                  msg.role === 'user'
-                    ? 'bg-[#1c2331] border border-slate-700/80 text-slate-100 rounded-tr-xs'
-                    : 'bg-[#141d2a] border border-teal-900/40 text-slate-200 rounded-tl-xs'
-                }`}
-              >
-                <div className="flex items-center gap-2 mb-2">
-                  {msg.role === 'user' ? (
-                    <User className="w-3.5 h-3.5 text-slate-400" />
-                  ) : (
-                    <Zap className="w-3.5 h-3.5 text-teal-400" />
-                  )}
-                  <span className={`text-[11px] uppercase tracking-wider font-mono font-bold ${
-                    msg.role === 'user' ? 'text-slate-300' : 'text-teal-400'
-                  }`}>
-                    {msg.role === 'user' ? 'You' : 'Apex'}
-                  </span>
+
+            {displayedHistory.map((msg, i) => {
+              const currentGroup = getDateGroupKeyAndLabel(msg.createdAt);
+              const prevGroup =
+                i > 0 ? getDateGroupKeyAndLabel(displayedHistory[i - 1].createdAt) : null;
+              const showDateDivider = !prevGroup || prevGroup.key !== currentGroup.key;
+              const msgTime = formatMsgTime(msg.createdAt);
+
+              return (
+                <div key={`${msg.createdAt || 'hist'}-${i}`} className="space-y-3">
+                  {showDateDivider ? (
+                    <div className="flex items-center gap-2.5 my-1">
+                      <div className="h-px flex-1 bg-slate-800/80" />
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 bg-[#0d111a] border border-slate-800/80 px-2.5 py-0.5 rounded-full">
+                        {currentGroup.label}
+                      </span>
+                      <div className="h-px flex-1 bg-slate-800/80" />
+                    </div>
+                  ) : null}
+
+                  <div
+                    className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                  >
+                    <div
+                      className={`max-w-[92%] rounded-2xl p-4 shadow-md ${
+                        msg.role === 'user'
+                          ? 'bg-[#1c2331] border border-slate-700/80 text-slate-100 rounded-tr-xs'
+                          : 'bg-[#141d2a] border border-teal-900/40 text-slate-200 rounded-tl-xs'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 mb-2">
+                        {msg.role === 'user' ? (
+                          <User className="w-3.5 h-3.5 text-slate-400" />
+                        ) : (
+                          <Zap className="w-3.5 h-3.5 text-teal-400" />
+                        )}
+                        <span
+                          className={`text-[11px] uppercase tracking-wider font-mono font-bold ${
+                            msg.role === 'user' ? 'text-slate-300' : 'text-teal-400'
+                          }`}
+                        >
+                          {msg.role === 'user' ? 'You' : 'Apex'}
+                        </span>
+                        {msgTime ? (
+                          <span className="ml-auto text-[10px] font-mono text-slate-500">
+                            {msgTime}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="markdown-body text-xs sm:text-sm leading-relaxed text-slate-200">
+                        <Markdown>{msg.parts?.[0]?.text || ''}</Markdown>
+                      </div>
+                    </div>
+                  </div>
                 </div>
-                <div className="markdown-body text-xs sm:text-sm leading-relaxed text-slate-200">
-                  <Markdown>{msg.parts[0].text}</Markdown>
-                </div>
-              </div>
-            </div>
-          ))}
+              );
+            })}
           </>
         )}
 
@@ -139,28 +299,32 @@ export const ChatPanel = ({ chatHistory, setChatHistory, onSendMessage, loading,
           <textarea
             value={message}
             onChange={(e) => setMessage(e.target.value)}
-            onKeyDown={(e) => { 
+            onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                handleSubmit(e); 
+                handleSubmit(e);
               }
             }}
-            placeholder="Pregúntale a Apex (ej: ¿qué me toca mañana?, ¿cómo anduve hoy?)..."
+            placeholder={
+              isLoggedIn
+                ? 'Pregúntale a Apex (ej: ¿qué me toca mañana?)...'
+                : 'Inicia sesión arriba para chatear con Apex...'
+            }
             rows={1}
-            className="flex-1 bg-[#090d14] text-slate-100 placeholder-slate-500 px-4 py-3 rounded-xl border border-slate-800 focus:outline-none focus:border-teal-500 text-xs sm:text-sm transition-all resize-y min-h-[44px] max-h-[150px]"
+            className="flex-1 bg-[#090d14] text-slate-100 placeholder-slate-500 px-4 py-3 rounded-xl border border-slate-800 focus:outline-none focus:border-teal-500 text-xs sm:text-sm transition-all resize-none min-h-[44px] max-h-[150px] custom-scrollbar"
             disabled={loading}
           />
           <button
             type="button"
-            onClick={handleSubmit}
+            onClick={() => handleSubmit()}
             disabled={loading || !message.trim()}
+            aria-label="Enviar mensaje a Apex"
             className="bg-teal-500/20 hover:bg-teal-500/30 text-teal-300 border border-teal-500/40 px-4 py-3 rounded-xl disabled:opacity-40 transition-colors shadow-lg active:scale-95 shrink-0 h-[44px] flex items-center justify-center"
           >
             <Send className="w-4 h-4" />
           </button>
         </div>
       </div>
-
     </div>
   );
 };

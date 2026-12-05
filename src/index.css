@@ -1,54 +1,103 @@
 @import "tailwindcss";
 
+html,
+body {
+  background-color: #080b11;
+  color: #f1f5f9;
+  color-scheme: dark;
+}
+
 .markdown-body p {
   margin-bottom: 1rem;
 }
 .markdown-body p:last-child {
   margin-bottom: 0;
 }
-.markdown-body h1, .markdown-body h2, .markdown-body h3 {
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3 {
   font-weight: 700;
-  margin-top: 1.5rem;
+  margin-top: 1.25rem;
   margin-bottom: 0.5rem;
   color: inherit;
 }
 .markdown-body h1 {
-  font-size: 1.5rem;
+  font-size: 1.35rem;
 }
 .markdown-body h2 {
-  font-size: 1.25rem;
+  font-size: 1.15rem;
 }
 .markdown-body h3 {
-  font-size: 1.125rem;
+  font-size: 1.05rem;
 }
 .markdown-body ul {
   list-style-type: disc;
   padding-left: 1.5rem;
-  margin-bottom: 1rem;
+  margin-bottom: 0.85rem;
 }
 .markdown-body ol {
   list-style-type: decimal;
   padding-left: 1.5rem;
-  margin-bottom: 1rem;
+  margin-bottom: 0.85rem;
 }
 .markdown-body li {
   margin-bottom: 0.25rem;
 }
 .markdown-body strong {
   font-weight: 700;
-  color: inherit;
+  color: #f8fafc;
 }
 .markdown-body blockquote {
-  border-left: 4px solid currentColor;
-  padding-left: 1rem;
-  opacity: 0.8;
+  border-left: 3px solid rgba(45, 212, 191, 0.5);
+  padding-left: 0.9rem;
+  opacity: 0.85;
   font-style: italic;
 }
 .markdown-body code {
-  background-color: rgba(0,0,0,0.1);
-  padding: 0.2em 0.4em;
-  border-radius: 0.25rem;
-  font-size: 0.875em;
-  font-family: monospace;
+  background-color: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(51, 65, 85, 0.5);
+  padding: 0.15em 0.4em;
+  border-radius: 0.3rem;
+  font-size: 0.85em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+/* Dark Technical OS Scrollbars */
+.custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(45, 212, 191, 0.28) transparent;
+}
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background-color: rgba(148, 163, 184, 0.22);
+  border-radius: 9999px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(45, 212, 191, 0.45);
+}
+
+/* Native <dialog> scroll containment (modern web guidance) */
+dialog.apex-modal:modal {
+  overscroll-behavior: contain;
+}
+dialog.apex-modal::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
