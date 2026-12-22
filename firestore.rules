@@ -34,6 +34,11 @@ rules_version = '2';
 //       - summary: string (optional, 0..6000 chars) - Rolling coach memory summary
 //       - updatedAt: timestamp | number (0 < val <= 9999999999999) | string (1..64 chars) (optional)
 //       - messagesCovered: number (optional, 0 <= val <= 100000)
+//   - pullUpLog: list (optional, max 300 items) - Weighted pull-up training logs
+//       Each entry: { id: string, date: string (YYYY-MM-DD), addedWeightKg: number,
+//         bodyWeightKg: number, sets: number, reps: number, rir?: number,
+//         grip: 'prono' | 'neutro' | 'anillas' | 'supino',
+//         elbowPain?: 'none' | 'mild' | 'moderate', notes?: string }
 //
 // Subcollection: users/{userId}/private
 // Document ID: strava (only 'strava' is permitted; all other doc IDs denied)
@@ -203,16 +208,21 @@ service cloud.firestore {
       return !('athleteMemory' in data) || isValidAthleteMemoryMap(data.athleteMemory);
     }
 
+    function isValidOptionalPullUpLog(data) {
+      return !('pullUpLog' in data) || isValidList(data.pullUpLog, 300);
+    }
+
     function isValidUserDoc(data) {
       return hasOnlyAllowedFields([
-               'chatHistory', 'strength', 'profile', 'weeklySchedule', 'athleteMemory'
+               'chatHistory', 'strength', 'profile', 'weeklySchedule', 'athleteMemory', 'pullUpLog'
              ]) &&
              data.keys().size() > 0 &&
              isValidChatHistory(data) &&
              isValidOptionalStrength(data) &&
              isValidOptionalProfile(data) &&
              isValidOptionalWeeklySchedule(data) &&
-             isValidOptionalAthleteMemory(data);
+             isValidOptionalAthleteMemory(data) &&
+             isValidOptionalPullUpLog(data);
     }
 
     function isValidStravaTokens(data) {

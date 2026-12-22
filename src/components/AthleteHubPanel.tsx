@@ -1,24 +1,28 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { WorkoutMetrics, HistoricalSession } from '../types';
+import { WorkoutMetrics, HistoricalSession, PullUpSession } from '../types';
 import { ResponsiveContainer, BarChart, Bar, XAxis, Tooltip, Cell } from 'recharts';
-import { Mountain, ShieldAlert, Activity, Cloud, AlertCircle } from 'lucide-react';
-import { ATHLETE_DEFAULTS, buildPast7DaysLoad } from '../lib/metrics';
+import { Mountain, ShieldAlert, Activity, Cloud, AlertCircle, Dumbbell, Plus } from 'lucide-react';
+import { ATHLETE_DEFAULTS, buildPast7DaysLoad, summarizePullUpCycle } from '../lib/metrics';
 
 interface AthleteHubPanelProps {
   metrics: WorkoutMetrics;
   weightKg: number;
+  pullUpLog: PullUpSession[];
   syncing: boolean;
   isLoggedIn?: boolean;
   onSelectSession: (session: HistoricalSession) => void;
   onUpdateStrength?: (field: 'tindeqMax' | 'readiness', value: number | string) => void;
+  onOpenPullUpModal: () => void;
 }
 
 export const AthleteHubPanel = ({
   metrics,
   weightKg,
+  pullUpLog,
   isLoggedIn,
   onSelectSession,
   onUpdateStrength,
+  onOpenPullUpModal,
 }: AthleteHubPanelProps) => {
   const [localTindeq, setLocalTindeq] = useState<string>(
     metrics.strength.tindeqMax > 0 ? String(metrics.strength.tindeqMax) : ''
@@ -100,6 +104,11 @@ export const AthleteHubPanel = ({
   const target85Kg = numericTindeq > 0 ? (numericTindeq * 0.85).toFixed(1) : null;
   const bwRatioPct =
     numericTindeq > 0 ? Math.round((numericTindeq / effectiveWeight) * 100) : null;
+
+  const pullUpSummary = useMemo(
+    () => summarizePullUpCycle(pullUpLog, effectiveWeight),
+    [pullUpLog, effectiveWeight]
+  );
 
   return (
     <div className="border border-teal-500/30 bg-[#0e141d]/90 rounded-2xl sm:rounded-3xl p-4 sm:p-5 shadow-[0_0_25px_rgba(20,184,166,0.1)] flex flex-col gap-4 lg:gap-0 h-full overflow-y-auto lg:overflow-hidden custom-scrollbar backdrop-blur-md">
@@ -319,6 +328,51 @@ export const AthleteHubPanel = ({
             </span>
           </div>
         </div>
+
+        {/* Weighted Pull-Ups Cycle Tracker Card */}
+        <button
+          type="button"
+          onClick={onOpenPullUpModal}
+          className="mt-2.5 w-full bg-[#1c1622] hover:bg-[#241b2c] border border-rose-900/40 hover:border-rose-500/50 rounded-xl px-3 py-2.5 flex items-center justify-between gap-2 transition-all text-left group"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 shrink-0">
+              <Dumbbell className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] font-mono text-slate-400 uppercase tracking-wider">
+                  Pull-Ups Lastre
+                </span>
+                {pullUpSummary.latestElbowStatus !== 'none' ? (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-amber-400"
+                    title="Molestia reportada en codo/hombro"
+                  />
+                ) : null}
+              </div>
+              {pullUpSummary.latest ? (
+                <div className="flex flex-wrap items-baseline gap-x-1.5">
+                  <span className="text-xs font-bold font-mono text-rose-300">
+                    1RM {pullUpSummary.best1RmAddedKg >= 0 ? '+' : ''}
+                    {pullUpSummary.best1RmAddedKg}kg
+                  </span>
+                  <span className="text-[10px] font-mono text-teal-400">
+                    ({pullUpSummary.best1RmPercentBw}% BW)
+                  </span>
+                </div>
+              ) : (
+                <span className="text-[11px] font-sans text-slate-300 block truncate">
+                  Registrar ciclo & calcular 1RM
+                </span>
+              )}
+            </div>
+          </div>
+          <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-mono font-bold text-rose-300 bg-rose-500/15 border border-rose-500/30 px-2 py-1 rounded-lg group-hover:bg-rose-500/25 transition-colors">
+            <Plus className="w-3 h-3" />
+            <span>Log</span>
+          </span>
+        </button>
       </div>
     </div>
   );

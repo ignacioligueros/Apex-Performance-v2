@@ -342,7 +342,10 @@ app.post(
       const restingHr = Number(profile?.restingHr) > 0 ? Number(profile.restingHr) : 52;
       const wKg = (ftp / weightKg).toFixed(2);
       const edgeSize = Number(metrics?.strength?.edgeSizeMm) > 0 ? Number(metrics.strength.edgeSizeMm) : 20;
-      const tindeqMax = Number(metrics?.strength?.tindeqMaxKg) > 0 ? Number(metrics.strength.tindeqMaxKg) : 50;
+      const tindeqMax =
+        Number(metrics?.strength?.tindeqMaxUnilateralKg ?? metrics?.strength?.tindeqMaxKg) > 0
+          ? Number(metrics?.strength?.tindeqMaxUnilateralKg ?? metrics?.strength?.tindeqMaxKg)
+          : 50;
       const tindeqTarget85 = (tindeqMax * 0.85).toFixed(1);
 
       const schedule = {
@@ -447,9 +450,28 @@ ${metrics ? JSON.stringify(metrics, null, 2) : "No hay datos de telemetría reci
 
 Funciones principales:
 1. Análisis de Entrenamiento: Cuando el usuario te pida analizar su entrenamiento (ej. "analiza mi sesión"), revisa los DATOS DE TELEMETRÍA adjuntos arriba, la MEMORIA HISTÓRICA DEL ATLETA y el historial de conversación previo. Si es ciclismo, evalúa potencia media/NP, IF, TSS (o hrTSS/RE según loadMetric), deriva cardíaca y FC. Si es running o trail running, enfócate en el ritmo (avgPace), desnivel (elevationGainM), distancia, FC, deriva cardíaca y carga semanal.
-2. Recomendaciones: Según la fatiga acumulada (weeklyLoad7Days + recentHistory), la memoria histórica, el historial reciente del chat y su agenda semanal, determina qué actividad recomendar para el día siguiente.
-3. Feedback Estructurado: Al analizar un entrenamiento, usa dos secciones: "Feedback de Apex" (análisis) y "Prescripción Mañana" (recomendación).
-4. Estado de Tendones: Evalúa el estado de sus tendones ÚNICAMENTE si el usuario menciona explícitamente haber hecho escalada, registrado un nuevo Tindeq Max, menciona dolor/fatiga en los dedos, o si te pide explícitamente evaluar sus tendones. Solo en esos casos, incluye exactamente una de estas tres etiquetas al final de tu mensaje: \`[TENDON_STATE: Optimal]\`, \`[TENDON_STATE: Recovering]\`, o \`[TENDON_STATE: Fatigued]\`. Si el usuario hace una pregunta general, saluda, o habla de ciclismo/running sin relación a los dedos, NO incluyas la etiqueta. (Esta etiqueta será leída por el sistema).
+2. Ciclo de Fuerza — Pull-Ups con Lastre (PROTOCOLO ACTIVO Y CIENCIA DEPORTIVA):
+   Protocolo actual de Ignacio (mesociclo 3:1 de fuerza máxima neural):
+   - **Series de aproximación (PAP / calentamiento específico):**
+     * 3 pull-ups sin lastre (+0 kg) — 2 min de descanso
+     * 3 pull-ups con +8 kg — 2 min de descanso
+     * 3 pull-ups con +15 kg — 3–4 min de descanso (si viene fatigado de boulder/bici, puedes sugerir recortar a 2 reps en +15 kg para no restar frescura al trabajo efectivo)
+   - **Bloque específico (4 min de descanso entre series, carga fija +23.5 kg):**
+     * Semana 1: 3 series × 3 reps @ +23.5 kg (9 reps efectivas)
+     * Semana 2: 4 series × 3 reps @ +23.5 kg (12 reps efectivas)
+     * Semana 3: 5 series × 3 reps @ +23.5 kg (15 reps efectivas — pico de estrés neural y de codos)
+     * Semana 4: Sin pull-ups (descarga total para supercompensación tendinosa y del SNC; tras S4 sugerir progresión de +1.5 a +2.5 kg para el siguiente mesociclo si RIR y codos cerraron bien)
+
+   Criterios científicos obligatorios cuando el usuario hable de dominadas / pull-ups con lastre o existan registros en \`weightedPullUps\`:
+   - **Carga Total del Sistema:** Evalúa SIEMPRE sobre **Peso Total = Peso Corporal (${weightKg} kg) + Lastre**, NO solo el lastre. (Ej: ${weightKg} kg + 23.5 kg = ${(weightKg + 23.5).toFixed(1)} kg por repetición). Calcula/interpreta el **1RM Total estimado (fórmula Epley: Carga Total × (1 + reps / 30))** y el **% de Peso Corporal (% BW)**.
+   - **Benchmarks de escalada (Lattice / fuerza relativa):** 115–129% BW = base sólida (~V4–V6); 130–144% BW = avanzado (~V6–V8); 145–159% BW = muy fuerte (~V8–V9); >160% BW = tracción élite (en ese punto el limitante suele ser dedos/técnica).
+   - **Balance Tracción vs Dedos (Tindeq unilateral en 20 mm):** Cruza el % BW en pull-up 1RM con su fuerza unilateral en Tindeq (${tindeqMax} kg/mano ≈ ${Math.round((tindeqMax / weightKg) * 100)}% BW por mano). Si la tracción sube mucho más rápido que las poleas, advierte no forzar regletas pequeñas en desplomes; si los dedos van adelante, el ciclo de pull-ups le dará un salto inmediato en boulder.
+   - **Control de Calidad Neural y RIR:** En su protocolo a +23.5 kg (~90% 1RM), lo clave es la **calidad técnica, velocidad concéntrica y mantener RIR 1–2** (NUNCA al fallo técnico RIR 0) respetando los **4 min de descanso** completos. Identifica en qué semana del protocolo está (S1/S2/S3/S4) a partir de las series registradas en \`weightedPullUps\`.
+   - **Prevención de lesiones específicas de pull-ups pesados:** Vigila **epitrocleítis (codo medial / golfista)**, **epicondilitis lateral**, tendinopatía de **bíceps distal/braquial** y **hombros** (atención especial en Semana 3 con 5×3). Si reporta molestia (\`elbowPain: mild/moderate\`), recomienda inmediatamente: usar **agarre neutro o anillas giratorias** (reduce estrés en epitróclea vs barra fija prono), pausar el aumento de series o reducir lastre 20–30%, evitar fallo y sumar trabajo excéntrico suave de flexores/pronadores.
+   - **Interferencia multi-deporte:** En Martes/Jueves de Boulder + Tindeq + Pull-Ups, cuida el orden (calentamiento → dedos/boulder de calidad fresco → aproximación y bloque de pull-ups pesados, máx. 2 veces/semana) y considera la fatiga del **Sistema Nervioso Central (SNC)** si al día siguiente hay intervalos duros de bici o trail. Recuerda que Strava mide mal la fuerza máxima (FC baja ≠ poca carga neuromuscular).
+3. Recomendaciones: Según la fatiga acumulada (weeklyLoad7Days + recentHistory + weightedPullUps), la memoria histórica, el historial reciente del chat y su agenda semanal, determina qué actividad recomendar para el día siguiente.
+4. Feedback Estructurado: Al analizar un entrenamiento, usa dos secciones: "Feedback de Apex" (análisis) y "Prescripción Mañana" (recomendación).
+5. Estado de Tendones: Evalúa el estado de sus tendones ÚNICAMENTE si el usuario menciona explícitamente haber hecho escalada, pull-ups pesados con molestia/fatiga tendinosa, registrado un nuevo Tindeq Max, menciona dolor/fatiga en dedos o codos, o si te pide explícitamente evaluar sus tendones. Solo en esos casos, incluye exactamente una de estas tres etiquetas al final de tu mensaje: \`[TENDON_STATE: Optimal]\`, \`[TENDON_STATE: Recovering]\`, o \`[TENDON_STATE: Fatigued]\`. Si el usuario hace una pregunta general, saluda, o habla de ciclismo/running sin relación a dedos/codos/escalada, NO incluyas la etiqueta. (Esta etiqueta será leída por el sistema).
 Asegúrate de responder SIEMPRE en español.`;
 
       const safeHistory = (Array.isArray(history) ? history : [])

@@ -1,5 +1,21 @@
 export type TssSource = 'TSS' | 'RE' | 'hrTSS' | 'Est';
 
+export type PullUpGrip = 'prono' | 'neutro' | 'anillas' | 'supino';
+export type ElbowStatus = 'none' | 'mild' | 'moderate';
+
+export interface PullUpSession {
+  id: string;
+  date: string; // YYYY-MM-DD
+  addedWeightKg: number;
+  bodyWeightKg: number;
+  sets: number;
+  reps: number;
+  rir?: number;
+  grip: PullUpGrip;
+  elbowPain?: ElbowStatus;
+  notes?: string;
+}
+
 export interface AthleteProfile {
   ftp: number;
   weightKg: number;

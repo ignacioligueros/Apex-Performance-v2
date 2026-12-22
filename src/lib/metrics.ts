@@ -1,6 +1,7 @@
 import {
   AthleteProfile,
   HistoricalSession,
+  PullUpSession,
   TelemetryPoint,
   TssSource,
   WeeklySchedule,
@@ -276,12 +277,179 @@ export const buildPast7DaysLoad = (
   return { days, totalLoad };
 };
 
+export interface PullUpSetEvaluation {
+  totalLoadKg: number;
+  estimated1RmTotalKg: number;
+  estimated1RmAddedKg: number;
+  oneRmPercentBw: number;
+  target85AddedKg: number;
+  target90AddedKg: number;
+  target75AddedKg: number;
+  totalTonnageKg: number;
+  benchmarkLabel: string;
+}
+
+/**
+ * Evaluates a weighted pull-up set using total system mass (BodyWeight + Added Weight)
+ * and the Epley 1RM equation (clamped at 12 reps to avoid endurance-set inflation).
+ */
+export const evaluatePullUpSet = (
+  addedWeightKg: number,
+  reps: number,
+  sets: number,
+  bodyWeightKg = ATHLETE_DEFAULTS.weightKg,
+  referenceBodyWeightKg = bodyWeightKg
+): PullUpSetEvaluation => {
+  const bw = bodyWeightKg > 0 ? bodyWeightKg : ATHLETE_DEFAULTS.weightKg;
+  const refBw = referenceBodyWeightKg > 0 ? referenceBodyWeightKg : bw;
+  const safeAdded = Number.isFinite(addedWeightKg) ? addedWeightKg : 0;
+  const safeReps = Math.max(1, Math.round(reps || 1));
+  const safeSets = Math.max(1, Math.round(sets || 1));
+
+  const totalLoadKg = Number((bw + safeAdded).toFixed(1));
+  const effectiveReps = Math.min(safeReps, 12);
+  const estimated1RmTotalKg =
+    effectiveReps <= 1
+      ? totalLoadKg
+      : Number((totalLoadKg * (1 + effectiveReps / 30)).toFixed(1));
+
+  const estimated1RmAddedKg = Number((estimated1RmTotalKg - refBw).toFixed(1));
+  const oneRmPercentBw = Number(((estimated1RmTotalKg / refBw) * 100).toFixed(1));
+
+  const target85AddedKg = Number((estimated1RmTotalKg * 0.85 - refBw).toFixed(1));
+  const target90AddedKg = Number((estimated1RmTotalKg * 0.9 - refBw).toFixed(1));
+  const target75AddedKg = Number((estimated1RmTotalKg * 0.75 - refBw).toFixed(1));
+  const totalTonnageKg = Math.round(safeSets * safeReps * totalLoadKg);
+
+  let benchmarkLabel = 'Base inicial';
+  if (oneRmPercentBw >= 160) benchmarkLabel = 'Élite tracción (~V9+)';
+  else if (oneRmPercentBw >= 145) benchmarkLabel = 'Muy fuerte (~V8–V9)';
+  else if (oneRmPercentBw >= 130) benchmarkLabel = 'Avanzado (~V6–V8)';
+  else if (oneRmPercentBw >= 115) benchmarkLabel = 'Base sólida (~V4–V6)';
+
+  return {
+    totalLoadKg,
+    estimated1RmTotalKg,
+    estimated1RmAddedKg,
+    oneRmPercentBw,
+    target85AddedKg,
+    target90AddedKg,
+    target75AddedKg,
+    totalTonnageKg,
+    benchmarkLabel,
+  };
+};
+
+export interface PullUpCycleSummary {
+  totalSessions: number;
+  sessionsLast7Days: number;
+  latest: (PullUpSession & PullUpSetEvaluation) | null;
+  best1RmAddedKg: number;
+  best1RmPercentBw: number;
+  best1RmTotalKg: number;
+  target85AddedKg: number;
+  target90AddedKg: number;
+  target75AddedKg: number;
+  benchmarkLabel: string;
+  deltaPercentBw: number | null;
+  latestElbowStatus: 'none' | 'mild' | 'moderate';
+  progressionSeries: {
+    date: string;
+    shortDate: string;
+    addedWeightKg: number;
+    oneRmPercentBw: number;
+    estimated1RmAddedKg: number;
+    setsReps: string;
+  }[];
+}
+
+export const summarizePullUpCycle = (
+  log: PullUpSession[],
+  currentWeightKg = ATHLETE_DEFAULTS.weightKg
+): PullUpCycleSummary => {
+  const refBw = currentWeightKg > 0 ? currentWeightKg : ATHLETE_DEFAULTS.weightKg;
+  if (!log || log.length === 0) {
+    return {
+      totalSessions: 0,
+      sessionsLast7Days: 0,
+      latest: null,
+      best1RmAddedKg: 0,
+      best1RmPercentBw: 0,
+      best1RmTotalKg: 0,
+      target85AddedKg: 0,
+      target90AddedKg: 0,
+      target75AddedKg: 0,
+      benchmarkLabel: 'Sin registros',
+      deltaPercentBw: null,
+      latestElbowStatus: 'none',
+      progressionSeries: [],
+    };
+  }
+
+  // Sort chronologically (oldest -> newest)
+  const chronological = [...log].sort((a, b) => a.date.localeCompare(b.date));
+  const evaluated = chronological.map((entry) => ({
+    ...entry,
+    ...evaluatePullUpSet(entry.addedWeightKg, entry.reps, entry.sets, entry.bodyWeightKg, refBw),
+  }));
+
+  const latest = evaluated[evaluated.length - 1];
+  const first = evaluated[0];
+
+  const best = evaluated.reduce((acc, item) =>
+    item.estimated1RmTotalKg > acc.estimated1RmTotalKg ? item : acc
+  );
+
+  const sevenDaysAgo = new Date();
+  sevenDaysAgo.setHours(0, 0, 0, 0);
+  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
+  const sessionsLast7Days = evaluated.filter((item) => {
+    const parsed = new Date(`${item.date}T12:00:00`);
+    return !Number.isNaN(parsed.getTime()) && parsed >= sevenDaysAgo;
+  }).length;
+
+  const deltaPercentBw =
+    evaluated.length >= 2
+      ? Number((latest.oneRmPercentBw - first.oneRmPercentBw).toFixed(1))
+      : null;
+
+  const progressionSeries = evaluated.slice(-12).map((item) => {
+    const parts = item.date.split('-');
+    const shortDate = parts.length === 3 ? `${parts[2]}-${parts[1]}` : item.date;
+    return {
+      date: item.date,
+      shortDate,
+      addedWeightKg: item.addedWeightKg,
+      oneRmPercentBw: item.oneRmPercentBw,
+      estimated1RmAddedKg: item.estimated1RmAddedKg,
+      setsReps: `${item.sets}×${item.reps}`,
+    };
+  });
+
+  return {
+    totalSessions: evaluated.length,
+    sessionsLast7Days,
+    latest,
+    best1RmAddedKg: best.estimated1RmAddedKg,
+    best1RmPercentBw: best.oneRmPercentBw,
+    best1RmTotalKg: best.estimated1RmTotalKg,
+    target85AddedKg: best.target85AddedKg,
+    target90AddedKg: best.target90AddedKg,
+    target75AddedKg: best.target75AddedKg,
+    benchmarkLabel: best.benchmarkLabel,
+    deltaPercentBw,
+    latestElbowStatus: latest.elbowPain || 'none',
+    progressionSeries,
+  };
+};
+
 /**
  * Produces a token-efficient physiological summary for Gemini instead of sending 200 raw telemetry points.
  */
 export const buildCompactMetricsForAI = (
   metrics: WorkoutMetrics,
-  profile: AthleteProfile = ATHLETE_DEFAULTS
+  profile: AthleteProfile = ATHLETE_DEFAULTS,
+  pullUpLog: PullUpSession[] = []
 ) => {
   const telemetry = metrics.telemetryData || [];
   const validPower = telemetry.map((p) => p.power).filter((v) => v > 0);
@@ -304,6 +472,7 @@ export const buildCompactMetricsForAI = (
   const { totalLoad } = buildPast7DaysLoad(metrics.history || []);
   const tindeqMax = metrics.strength?.tindeqMax || 0;
   const weightKg = profile.weightKg || ATHLETE_DEFAULTS.weightKg;
+  const pullUpSummary = summarizePullUpCycle(pullUpLog, weightKg);
 
   return {
     activeSession: {
@@ -335,12 +504,44 @@ export const buildCompactMetricsForAI = (
         : null,
     weeklyLoad7Days: totalLoad,
     strength: {
-      tindeqMaxKg: tindeqMax,
+      tindeqMaxUnilateralKg: tindeqMax,
       target85Kg: tindeqMax > 0 ? Number((tindeqMax * 0.85).toFixed(1)) : 0,
-      bodyWeightRatioPct: tindeqMax > 0 ? Math.round((tindeqMax / weightKg) * 100) : 0,
+      tindeqSingleArmBwPct: tindeqMax > 0 ? Math.round((tindeqMax / weightKg) * 100) : 0,
       edgeSizeMm: metrics.strength?.edgeSize || 20,
       readiness: metrics.strength?.readiness || 'Optimal',
     },
+    weightedPullUps:
+      pullUpSummary.totalSessions > 0
+        ? {
+            totalSessionsLogged: pullUpSummary.totalSessions,
+            sessionsLast7Days: pullUpSummary.sessionsLast7Days,
+            best1RmAddedKg: pullUpSummary.best1RmAddedKg,
+            best1RmTotalKg: pullUpSummary.best1RmTotalKg,
+            best1RmPercentBw: pullUpSummary.best1RmPercentBw,
+            benchmark: pullUpSummary.benchmarkLabel,
+            workingTargetsAddedKg: {
+              neuralStrength85Pct: pullUpSummary.target85AddedKg,
+              heavyPeak90Pct: pullUpSummary.target90AddedKg,
+              volumeCapacity75Pct: pullUpSummary.target75AddedKg,
+            },
+            cycleDeltaPercentBw: pullUpSummary.deltaPercentBw,
+            latestElbowStatus: pullUpSummary.latestElbowStatus,
+            recentSessions: [...pullUpLog]
+              .sort((a, b) => b.date.localeCompare(a.date))
+              .slice(0, 6)
+              .map((s) => ({
+                date: s.date,
+                addedWeightKg: s.addedWeightKg,
+                bodyWeightKg: s.bodyWeightKg,
+                sets: s.sets,
+                reps: s.reps,
+                rir: s.rir,
+                grip: s.grip,
+                elbowPain: s.elbowPain || 'none',
+                notes: s.notes || undefined,
+              })),
+          }
+        : null,
     recentHistory: (metrics.history || []).slice(0, 10).map((s) => ({
       date: s.date,
       title: s.title,

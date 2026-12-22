@@ -7,12 +7,14 @@ import { ChatPanel } from './components/ChatPanel';
 import { ToastContainer } from './components/ToastContainer';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { AthleteSettingsModal, SettingsTab } from './components/AthleteSettingsModal';
+import { PullUpModal } from './components/PullUpModal';
 import { defaultWorkoutMetrics } from './data/mockWorkout';
 import {
   AthleteMemory,
   AthleteProfile,
   ChatMessage,
   HistoricalSession,
+  PullUpSession,
   StrengthMetrics,
   ToastItem,
   ToastVariant,
@@ -66,6 +68,11 @@ export default function App() {
   const memoryRef = useRef<AthleteMemory | null>(athleteMemory);
   memoryRef.current = athleteMemory;
 
+  // Weighted Pull-Ups Cycle Log
+  const [pullUpLog, setPullUpLog] = useState<PullUpSession[]>([]);
+  const pullUpLogRef = useRef<PullUpSession[]>(pullUpLog);
+  pullUpLogRef.current = pullUpLog;
+
   // Strava State
   const [stravaConnected, setStravaConnected] = useState(false);
   const autoSyncedRef = useRef(false);
@@ -78,6 +85,7 @@ export default function App() {
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('profile');
+  const [pullUpModalOpen, setPullUpModalOpen] = useState(false);
 
   // Active Telemetry Metrics & Chat State
   const [metrics, setMetrics] = useState<WorkoutMetrics>(defaultWorkoutMetrics);
@@ -320,6 +328,9 @@ export default function App() {
             if (data.athleteMemory) {
               setAthleteMemory(data.athleteMemory as AthleteMemory);
             }
+            if (Array.isArray(data.pullUpLog)) {
+              setPullUpLog(data.pullUpLog as PullUpSession[]);
+            }
           }
           setIsChatLoaded(true);
         },
@@ -343,6 +354,7 @@ export default function App() {
     } else {
       setChatHistory([]);
       setAthleteMemory(null);
+      setPullUpLog([]);
       setIsChatLoaded(false);
       autoSyncedRef.current = false;
     }
@@ -430,6 +442,42 @@ export default function App() {
         addToast('Memoria histórica guardada en Firestore.', 'success', 'Memoria Apex');
       }
       return ok;
+    },
+    [saveUserFields, addToast]
+  );
+
+  const handleAddPullUpSession = useCallback(
+    async (session: PullUpSession): Promise<boolean> => {
+      const nextLog = [...pullUpLogRef.current, session].slice(-300);
+      setPullUpLog(nextLog);
+      if (userRef.current) {
+        const ok = await saveUserFields({ pullUpLog: nextLog }, 'registro de Pull-Ups');
+        if (ok) {
+          addToast(
+            `Pull-Ups guardados: ${session.sets}×${session.reps} @ +${session.addedWeightKg} kg.`,
+            'success',
+            'Pull-Ups'
+          );
+        }
+        return ok;
+      }
+      return true;
+    },
+    [saveUserFields, addToast]
+  );
+
+  const handleDeletePullUpSession = useCallback(
+    async (id: string): Promise<boolean> => {
+      const nextLog = pullUpLogRef.current.filter((item) => item.id !== id);
+      setPullUpLog(nextLog);
+      if (userRef.current) {
+        const ok = await saveUserFields({ pullUpLog: nextLog }, 'registro de Pull-Ups');
+        if (ok) {
+          addToast('Registro de Pull-Ups eliminado.', 'info', 'Pull-Ups');
+        }
+        return ok;
+      }
+      return true;
     },
     [saveUserFields, addToast]
   );
@@ -612,7 +660,11 @@ export default function App() {
     };
 
     try {
-      const compactMetrics = buildCompactMetricsForAI(metricsRef.current, profileRef.current);
+      const compactMetrics = buildCompactMetricsForAI(
+        metricsRef.current,
+        profileRef.current,
+        pullUpLogRef.current
+      );
       const recentWindow = prevHistory.slice(-24);
 
       const requestChat = async (forceRefresh: boolean) => {
@@ -782,10 +834,12 @@ export default function App() {
             <AthleteHubPanel
               metrics={metrics}
               weightKg={profile.weightKg}
+              pullUpLog={pullUpLog}
               syncing={syncing}
               isLoggedIn={!!user}
               onSelectSession={handleSelectHistoricalSession}
               onUpdateStrength={handleUpdateStrength}
+              onOpenPullUpModal={() => setPullUpModalOpen(true)}
             />
           </div>
 
@@ -913,6 +967,21 @@ export default function App() {
         onSaveSchedule={handleSaveSchedule}
         onSaveMemory={handleSaveMemory}
         onSummarizeMemory={handleSummarizeMemory}
+      />
+      <PullUpModal
+        open={pullUpModalOpen}
+        bodyWeightKg={profile.weightKg}
+        pullUpLog={pullUpLog}
+        isLoggedIn={!!user}
+        onClose={() => setPullUpModalOpen(false)}
+        onAddSession={handleAddPullUpSession}
+        onDeleteSession={handleDeletePullUpSession}
+        onAskApexAnalysis={(prompt) => {
+          if (window.innerWidth < 1024) {
+            setActiveMobileTab('chat');
+          }
+          sendMessageToApex(prompt);
+        }}
       />
     </div>
   );
