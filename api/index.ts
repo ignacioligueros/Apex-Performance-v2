@@ -15,10 +15,58 @@ const AUTHORIZED_EMAIL = "ignacio.ligueros@gmail.com";
 const DEFAULT_MODEL = "gemini-2.5-flash";
 const ALLOWED_MODELS = new Set([
   "gemini-2.5-flash",
-  "gemini-2.5-pro",
-  "gemini-2.5-flash-lite",
+  "gemini-3-flash-preview",
+  "gemini-3.1-flash-lite",
+  "gemini-3.5-flash",
+  "gemini-3.5-flash-lite",
 ]);
+const FALLBACK_CHAIN = [
+  "gemini-2.5-flash",
+  "gemini-3-flash-preview",
+  "gemini-3.1-flash-lite",
+  "gemini-3.5-flash-lite",
+];
 const MAX_HISTORY_MESSAGES = 24;
+
+const generateWithFallback = async (
+  ai: GoogleGenAI,
+  requestedModel: string,
+  params: {
+    contents: any;
+    config?: any;
+  }
+) => {
+  const startModel = ALLOWED_MODELS.has(requestedModel) ? requestedModel : DEFAULT_MODEL;
+  const candidates = [startModel, ...FALLBACK_CHAIN.filter((m) => m !== startModel)];
+  let lastError: any = null;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const candidate = candidates[i];
+    // Only pass thinkingConfig on primary 2.5-flash; strip on fallbacks to avoid cross-version config errors
+    let candidateConfig = params.config;
+    if (i > 0 && candidateConfig?.thinkingConfig) {
+      const { thinkingConfig: _ignored, ...restConfig } = candidateConfig;
+      candidateConfig = Object.keys(restConfig).length > 0 ? restConfig : undefined;
+    }
+    try {
+      const response = await ai.models.generateContent({
+        model: candidate,
+        contents: params.contents,
+        config: candidateConfig,
+      });
+      return {
+        response,
+        modelUsed: candidate,
+        fallbackUsed: candidate !== requestedModel && i > 0,
+      };
+    } catch (err: any) {
+      lastError = err;
+      console.warn(`Gemini model ${candidate} failed, trying next fallback:`, err?.message || err);
+    }
+  }
+
+  throw lastError || new Error("Todos los modelos de Gemini están temporalmente saturados.");
+};
 
 // Public Firebase Web API key fallback ensures Vercel Serverless never fails if JSON tracing skips config file
 const FALLBACK_FIREBASE_WEB_API_KEY = "AIzaSyChHR9w3Ss6pAWToKOqFbTQ-1eeKtRONeI";
@@ -133,9 +181,10 @@ app.get(["/api/models", "/models"], (_req: Request, res: Response) => {
   res.json({
     defaultModel: DEFAULT_MODEL,
     models: [
-      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Rápido)" },
-      { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro (Profundo)" },
-      { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash Lite" },
+      { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
+      { id: "gemini-3-flash-preview", label: "Gemini 3 Flash" },
+      { id: "gemini-3.1-flash-lite", label: "Gemini 3.1 Lite" },
+      { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash" },
     ],
   });
 });
@@ -517,30 +566,14 @@ Asegúrate de responder SIEMPRE en español.`;
       }
 
       const ai = getGeminiClient();
-      let aiResponse;
-      let modelUsed = requestedModel;
-      let fallbackUsed = false;
-
-      try {
-        aiResponse = await ai.models.generateContent({
-          model: requestedModel,
+      const { response: aiResponse, modelUsed, fallbackUsed } = await generateWithFallback(
+        ai,
+        requestedModel,
+        {
           contents: normalizedContents,
           config: { systemInstruction },
-        });
-      } catch (err) {
-        if (requestedModel === DEFAULT_MODEL) throw err;
-        console.error(
-          `Gemini ${requestedModel} error, falling back to ${DEFAULT_MODEL}:`,
-          err
-        );
-        modelUsed = DEFAULT_MODEL;
-        fallbackUsed = true;
-        aiResponse = await ai.models.generateContent({
-          model: DEFAULT_MODEL,
-          contents: normalizedContents,
-          config: { systemInstruction },
-        });
-      }
+        }
+      );
 
       res.json({
         text: aiResponse.text,
@@ -619,8 +652,7 @@ ${currentMemory ? `MEMORIA PREVIA:\n${currentMemory}\n\n` : ""}TRANSCRIPCIÓN DE
 ${transcriptChunks.join("\n\n")}`;
 
       const ai = getGeminiClient();
-      const aiResponse = await ai.models.generateContent({
-        model: DEFAULT_MODEL,
+      const { response: aiResponse } = await generateWithFallback(ai, DEFAULT_MODEL, {
         contents: [{ role: "user", parts: [{ text: memoryPrompt }] }],
         config: {
           thinkingConfig: { thinkingBudget: 0 },

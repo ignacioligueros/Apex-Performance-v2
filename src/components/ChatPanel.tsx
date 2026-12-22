@@ -29,8 +29,9 @@ interface ChatPanelProps {
 
 const MODEL_OPTIONS = [
   { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', shortLabel: '2.5 Flash' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', shortLabel: '2.5 Pro' },
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Lite', shortLabel: '2.5 Lite' },
+  { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash', shortLabel: '3 Flash' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Lite', shortLabel: '3.1 Lite' },
+  { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash', shortLabel: '3.5 Flash' },
 ];
 
 const formatTodayLabel = () =>
