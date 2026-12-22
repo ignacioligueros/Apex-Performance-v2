@@ -612,6 +612,9 @@ ${transcriptChunks.join("\n\n")}`;
       const aiResponse = await ai.models.generateContent({
         model: DEFAULT_MODEL,
         contents: [{ role: "user", parts: [{ text: memoryPrompt }] }],
+        config: {
+          thinkingConfig: { thinkingBudget: 0 },
+        },
       });
 
       const summary = (aiResponse.text || "").trim().slice(0, 5800);

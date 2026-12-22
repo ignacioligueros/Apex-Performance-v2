@@ -14,6 +14,11 @@ import { ATHLETE_DEFAULTS, DEFAULT_WEEKLY_SCHEDULE } from '../lib/metrics';
 
 export type SettingsTab = 'profile' | 'schedule' | 'memory';
 
+export interface ActionResult {
+  ok: boolean;
+  error?: string;
+}
+
 interface AthleteSettingsModalProps {
   open: boolean;
   initialTab?: SettingsTab;
@@ -25,10 +30,10 @@ interface AthleteSettingsModalProps {
   isLoggedIn: boolean;
   summarizingMemory: boolean;
   onClose: () => void;
-  onSaveProfile: (profile: AthleteProfile, edgeSize: number) => Promise<boolean>;
-  onSaveSchedule: (schedule: WeeklySchedule) => Promise<boolean>;
-  onSaveMemory: (memory: AthleteMemory) => Promise<boolean>;
-  onSummarizeMemory: () => Promise<boolean>;
+  onSaveProfile: (profile: AthleteProfile, edgeSize: number) => Promise<ActionResult>;
+  onSaveSchedule: (schedule: WeeklySchedule) => Promise<ActionResult>;
+  onSaveMemory: (memory: AthleteMemory) => Promise<ActionResult>;
+  onSummarizeMemory: () => Promise<ActionResult>;
 }
 
 const DAY_FIELDS: { key: keyof Omit<WeeklySchedule, 'notes'>; label: string }[] = [
@@ -116,13 +121,13 @@ export const AthleteSettingsModal = ({
         ),
       };
       const safeEdge = Math.min(100, Math.max(4, Math.round(Number(draftEdgeSize) || 20)));
-      const ok = await onSaveProfile(clamped, safeEdge);
+      const res = await onSaveProfile(clamped, safeEdge);
       setStatusFeedback(
-        ok
+        res.ok
           ? { type: 'success', text: 'Perfil fisiológico guardado en Firestore.' }
           : {
               type: 'error',
-              text: 'No se pudo guardar en Firestore. Publica las reglas P3 actualizadas en Firebase Console.',
+              text: res.error || 'No se pudo guardar el perfil fisiológico.',
             }
       );
     } finally {
@@ -134,7 +139,7 @@ export const AthleteSettingsModal = ({
     setSaving(true);
     setStatusFeedback(null);
     try {
-      const ok = await onSaveSchedule({
+      const res = await onSaveSchedule({
         lunes: draftSchedule.lunes.trim().slice(0, 300),
         martes: draftSchedule.martes.trim().slice(0, 300),
         miercoles: draftSchedule.miercoles.trim().slice(0, 300),
@@ -145,11 +150,11 @@ export const AthleteSettingsModal = ({
         notes: (draftSchedule.notes || '').trim().slice(0, 1000),
       });
       setStatusFeedback(
-        ok
+        res.ok
           ? { type: 'success', text: 'Agenda semanal sincronizada en Firestore.' }
           : {
               type: 'error',
-              text: 'No se pudo guardar la agenda. Publica las reglas P3 actualizadas en Firebase Console.',
+              text: res.error || 'No se pudo guardar la agenda semanal.',
             }
       );
     } finally {
@@ -161,17 +166,17 @@ export const AthleteSettingsModal = ({
     setSaving(true);
     setStatusFeedback(null);
     try {
-      const ok = await onSaveMemory({
+      const res = await onSaveMemory({
         summary: draftMemoryText.trim().slice(0, 5800),
         updatedAt: new Date().toISOString(),
         messagesCovered: athleteMemory?.messagesCovered ?? chatCount,
       });
       setStatusFeedback(
-        ok
+        res.ok
           ? { type: 'success', text: 'Memoria histórica guardada en Firestore.' }
           : {
               type: 'error',
-              text: 'No se pudo guardar la memoria. Publica las reglas P3 actualizadas en Firebase Console.',
+              text: res.error || 'No se pudo guardar la memoria histórica.',
             }
       );
     } finally {
@@ -181,13 +186,13 @@ export const AthleteSettingsModal = ({
 
   const handleSummarizeClick = async () => {
     setStatusFeedback(null);
-    const ok = await onSummarizeMemory();
+    const res = await onSummarizeMemory();
     setStatusFeedback(
-      ok
+      res.ok
         ? { type: 'success', text: 'Memoria sintetizada y sincronizada con tu historial.' }
         : {
             type: 'error',
-            text: 'No se pudo guardar la memoria sintetizada. Verifica las reglas P3 en Firebase Console.',
+            text: res.error || 'No se pudo sintetizar o guardar la memoria histórica.',
           }
     );
   };

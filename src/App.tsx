@@ -6,7 +6,7 @@ import { AnalysisPanel } from './components/AnalysisPanel';
 import { ChatPanel } from './components/ChatPanel';
 import { ToastContainer } from './components/ToastContainer';
 import { ConfirmDialog } from './components/ConfirmDialog';
-import { AthleteSettingsModal, SettingsTab } from './components/AthleteSettingsModal';
+import { AthleteSettingsModal, SettingsTab, ActionResult } from './components/AthleteSettingsModal';
 import { PullUpModal } from './components/PullUpModal';
 import { defaultWorkoutMetrics } from './data/mockWorkout';
 import {
@@ -361,15 +361,18 @@ export default function App() {
   }, [user, addToast]);
 
   const saveUserFields = useCallback(
-    async (payload: Record<string, any>, errorContext: string) => {
-      if (!userRef.current) return false;
+    async (payload: Record<string, any>, errorContext: string): Promise<ActionResult> => {
+      if (!userRef.current) {
+        return { ok: false, error: 'Inicia sesión con Google para guardar en Firestore.' };
+      }
       try {
         await setDoc(doc(db, 'users', userRef.current.uid), payload, { merge: true });
-        return true;
+        return { ok: true };
       } catch (e: any) {
         console.error(`Error saving ${errorContext} to Firestore:`, e);
-        addToast(`Error guardando ${errorContext}: ${e.message}`, 'error', 'Firestore');
-        return false;
+        const msg = e?.message || 'Error desconocido en Firestore.';
+        addToast(`Error guardando ${errorContext}: ${msg}`, 'error', 'Firestore');
+        return { ok: false, error: `Firestore (${errorContext}): ${msg}` };
       }
     },
     [addToast]
@@ -386,7 +389,7 @@ export default function App() {
   );
 
   const handleSaveProfile = useCallback(
-    async (nextProfile: AthleteProfile, nextEdgeSize: number): Promise<boolean> => {
+    async (nextProfile: AthleteProfile, nextEdgeSize: number): Promise<ActionResult> => {
       setProfile(nextProfile);
       const nextStrength: StrengthMetrics = {
         ...metricsRef.current.strength,
@@ -395,53 +398,53 @@ export default function App() {
       setMetrics((prev) => ({ ...prev, strength: nextStrength }));
 
       if (userRef.current) {
-        const ok = await saveUserFields(
+        const res = await saveUserFields(
           { profile: nextProfile, strength: nextStrength },
           'perfil fisiológico'
         );
-        if (ok) {
+        if (res.ok) {
           addToast('Perfil fisiológico actualizado en la nube.', 'success', 'Perfil');
         }
-        return ok;
+        return res;
       }
       addToast(
         'Perfil actualizado localmente. Inicia sesión para guardarlo en Firebase.',
         'info',
         'Perfil'
       );
-      return true;
+      return { ok: true };
     },
     [saveUserFields, addToast]
   );
 
   const handleSaveSchedule = useCallback(
-    async (nextSchedule: WeeklySchedule): Promise<boolean> => {
+    async (nextSchedule: WeeklySchedule): Promise<ActionResult> => {
       setWeeklySchedule(nextSchedule);
       if (userRef.current) {
-        const ok = await saveUserFields({ weeklySchedule: nextSchedule }, 'agenda semanal');
-        if (ok) {
+        const res = await saveUserFields({ weeklySchedule: nextSchedule }, 'agenda semanal');
+        if (res.ok) {
           addToast('Agenda semanal sincronizada con Apex.', 'success', 'Agenda');
         }
-        return ok;
+        return res;
       }
       addToast(
         'Agenda actualizada localmente. Inicia sesión para guardarla en Firebase.',
         'info',
         'Agenda'
       );
-      return true;
+      return { ok: true };
     },
     [saveUserFields, addToast]
   );
 
   const handleSaveMemory = useCallback(
-    async (nextMemory: AthleteMemory): Promise<boolean> => {
+    async (nextMemory: AthleteMemory): Promise<ActionResult> => {
       setAthleteMemory(nextMemory);
-      const ok = await saveUserFields({ athleteMemory: nextMemory }, 'memoria de Apex');
-      if (ok) {
+      const res = await saveUserFields({ athleteMemory: nextMemory }, 'memoria de Apex');
+      if (res.ok) {
         addToast('Memoria histórica guardada en Firestore.', 'success', 'Memoria Apex');
       }
-      return ok;
+      return res;
     },
     [saveUserFields, addToast]
   );
@@ -451,15 +454,15 @@ export default function App() {
       const nextLog = [...pullUpLogRef.current, session].slice(-300);
       setPullUpLog(nextLog);
       if (userRef.current) {
-        const ok = await saveUserFields({ pullUpLog: nextLog }, 'registro de Pull-Ups');
-        if (ok) {
+        const res = await saveUserFields({ pullUpLog: nextLog }, 'registro de Pull-Ups');
+        if (res.ok) {
           addToast(
             `Pull-Ups guardados: ${session.sets}×${session.reps} @ +${session.addedWeightKg} kg.`,
             'success',
             'Pull-Ups'
           );
         }
-        return ok;
+        return res.ok;
       }
       return true;
     },
@@ -471,25 +474,27 @@ export default function App() {
       const nextLog = pullUpLogRef.current.filter((item) => item.id !== id);
       setPullUpLog(nextLog);
       if (userRef.current) {
-        const ok = await saveUserFields({ pullUpLog: nextLog }, 'registro de Pull-Ups');
-        if (ok) {
+        const res = await saveUserFields({ pullUpLog: nextLog }, 'registro de Pull-Ups');
+        if (res.ok) {
           addToast('Registro de Pull-Ups eliminado.', 'info', 'Pull-Ups');
         }
-        return ok;
+        return res.ok;
       }
       return true;
     },
     [saveUserFields, addToast]
   );
 
-  const handleSummarizeMemory = useCallback(async (): Promise<boolean> => {
+  const handleSummarizeMemory = useCallback(async (): Promise<ActionResult> => {
     if (!userRef.current) {
-      addToast('Inicia sesión para sintetizar tu memoria histórica.', 'warning', 'Sesión requerida');
-      return false;
+      const msg = 'Inicia sesión para sintetizar tu memoria histórica.';
+      addToast(msg, 'warning', 'Sesión requerida');
+      return { ok: false, error: msg };
     }
     if (chatHistory.length === 0) {
-      addToast('Aún no hay mensajes en el historial para sintetizar.', 'info', 'Memoria Apex');
-      return false;
+      const msg = 'Aún no hay mensajes en el historial para sintetizar.';
+      addToast(msg, 'info', 'Memoria Apex');
+      return { ok: false, error: msg };
     }
 
     setSummarizingMemory(true);
@@ -517,8 +522,16 @@ export default function App() {
       }
 
       if (!response.ok) {
-        const errData = await response.json().catch(() => ({}));
-        throw new Error(errData.error || 'No se pudo sintetizar la memoria histórica.');
+        let errMsg = `Error HTTP ${response.status} al sintetizar memoria.`;
+        try {
+          const errData = await response.json();
+          if (errData?.error) errMsg = errData.error;
+        } catch {
+          if (response.status === 504) {
+            errMsg = 'Tiempo de espera agotado en Vercel (504). Reintenta en unos segundos.';
+          }
+        }
+        throw new Error(errMsg);
       }
 
       const data = await response.json();
@@ -528,19 +541,20 @@ export default function App() {
         messagesCovered: chatHistory.length,
       };
       setAthleteMemory(nextMemory);
-      const ok = await saveUserFields({ athleteMemory: nextMemory }, 'memoria de Apex');
-      if (ok) {
+      const res = await saveUserFields({ athleteMemory: nextMemory }, 'memoria de Apex');
+      if (res.ok) {
         addToast(
           `Memoria sincronizada cubriendo ${nextMemory.messagesCovered} mensajes de Firebase.`,
           'success',
           'Memoria Apex'
         );
       }
-      return ok;
+      return res;
     } catch (err: any) {
       console.error('Memory summarize error:', err);
-      addToast(err?.message || 'Error al sintetizar memoria histórica.', 'error', 'Memoria Apex');
-      return false;
+      const errMsg = err?.message || 'Error al sintetizar memoria histórica.';
+      addToast(errMsg, 'error', 'Memoria Apex');
+      return { ok: false, error: errMsg };
     } finally {
       setSummarizingMemory(false);
     }
